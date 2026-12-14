@@ -9,6 +9,7 @@ export default defineConfig({
 		globals: true,
 		setupFiles: ["./vitest.setup.ts"],
 		watch: false,
+		maxWorkers: 4, // kilocode_change: bound workers when workspace test suites run together
 		reporters,
 		silent,
 		environment: "jsdom",

@@ -1,10 +1,12 @@
 import fs from "fs"
 import os from "os"
 import path from "path"
+import { randomUUID } from "crypto"
 import { localPathOrUriToPath, localPathToUri } from "../util/pathToUri"
 
 // Want this outside of the git repository so we can change branches in tests
-const TEST_DIR_PATH = path.join(os.tmpdir(), "testWorkspaceDir")
+// Each isolated suite owns its directory, including across concurrent test runs.
+const TEST_DIR_PATH = path.join(os.tmpdir(), `testWorkspaceDir-${randomUUID()}`)
 export const TEST_DIR = localPathToUri(TEST_DIR_PATH) // URI
 
 export function setUpTestDir() {

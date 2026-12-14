@@ -5,5 +5,6 @@ export default defineConfig({
 		globals: true,
 		environment: "node",
 		watch: false,
+		maxWorkers: 4, // kilocode_change: leave capacity for compiler subprocesses and other suites
 	},
 })
