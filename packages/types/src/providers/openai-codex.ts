@@ -32,6 +32,27 @@ export const openAiCodexDefaultModelId: OpenAiCodexModelId = "gpt-6.2-sol"
  */
 export const openAiCodexModels = {
 	// kilocode_change start
+	// GPT-6.3 Astra verified on 2026-12-14; availability is subject to account rollout.
+	// https://github.com/openai/codex/blob/219674a394f68f29af6b2a10225c5bd176c9b74c/codex-rs/models-manager/models.json
+	// Only the existing text/image, single-agent path is enabled (not audio, Ultra, or Persistent).
+	"gpt-6.3-astra": {
+		maxTokens: 128_000,
+		contextWindow: 272_000,
+		supportsNativeTools: true,
+		defaultToolProtocol: "native",
+		includedTools: ["apply_patch"],
+		excludedTools: ["apply_diff", "write_to_file"],
+		supportsImages: true,
+		supportsComputerUse: true,
+		supportsPromptCache: true,
+		supportsReasoningEffort: ["low", "medium", "high", "xhigh", "max"],
+		reasoningEffort: "low",
+		supportsVerbosity: true,
+		inputPrice: 0,
+		outputPrice: 0,
+		supportsTemperature: false,
+		description: "GPT-6.3 Astra: Flagship reasoning model for complex coding, visual design, and research",
+	},
 	"gpt-6.2-sol": {
 		maxTokens: 128_000,
 		contextWindow: 1_050_000,
