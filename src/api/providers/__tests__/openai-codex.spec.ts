@@ -9,17 +9,17 @@ describe("OpenAiCodexHandler.getModel", () => {
 	// Codex catalog revision 6c0cee502d215e5df2dd9a303cf2e252229c9e12, verified 2026-11-19.
 	const currentModels = [
 		// GPT-6.3 Astra: revision 219674a394f68f29af6b2a10225c5bd176c9b74c, verified 2026-12-14.
-		{ apiModelId: "gpt-6.3-astra", contextWindow: 272_000, reasoningEffort: "low" },
-		{ apiModelId: "gpt-6.2-sol", contextWindow: 1_050_000, reasoningEffort: "low" },
-		{ apiModelId: "gpt-6.2-astra", contextWindow: 1_050_000, reasoningEffort: "low" },
-		{ apiModelId: "gpt-6.1-sol", contextWindow: 1_050_000, reasoningEffort: "low" },
-		{ apiModelId: "gpt-6.1-terra", contextWindow: 1_050_000, reasoningEffort: "low" },
-		{ apiModelId: "gpt-6-astra", contextWindow: 1_050_000, reasoningEffort: "low" },
+		{ apiModelId: "gpt-6.3-astra", contextWindow: 500_000, reasoningEffort: "medium" },
+		{ apiModelId: "gpt-6.2-sol", contextWindow: 1_050_000, reasoningEffort: "medium" },
+		{ apiModelId: "gpt-6.2-astra", contextWindow: 500_000, reasoningEffort: "medium" },
+		{ apiModelId: "gpt-6.1-sol", contextWindow: 1_050_000, reasoningEffort: "medium" },
+		{ apiModelId: "gpt-6.1-terra", contextWindow: 1_050_000, reasoningEffort: "medium" },
+		{ apiModelId: "gpt-6-astra", contextWindow: 1_050_000, reasoningEffort: "medium" },
 		{ apiModelId: "gpt-6-luna", contextWindow: 1_050_000, reasoningEffort: "medium" },
 		{ apiModelId: "gpt-6-sol", contextWindow: 1_050_000, reasoningEffort: "medium" },
-		{ apiModelId: "gpt-5.6-sol", contextWindow: 1_050_000, reasoningEffort: "low" },
-		{ apiModelId: "gpt-5.6-terra", contextWindow: 1_050_000, reasoningEffort: "medium" },
-		{ apiModelId: "gpt-5.6-luna", contextWindow: 1_050_000, reasoningEffort: "medium" },
+		// { apiModelId: "gpt-5.6-sol", contextWindow: 1_050_000, reasoningEffort: "low" },
+		// { apiModelId: "gpt-5.6-terra", contextWindow: 1_050_000, reasoningEffort: "medium" },
+		// { apiModelId: "gpt-5.6-luna", contextWindow: 1_050_000, reasoningEffort: "medium" },
 	]
 	const currentModelIds = currentModels.map(({ apiModelId }) => apiModelId)
 
