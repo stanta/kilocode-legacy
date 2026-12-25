@@ -21,6 +21,7 @@ import type { GitCommit } from "./git.js"
 import type { McpServer } from "./mcp.js"
 import type { ModelRecord, RouterModels, ModelInfo } from "./model.js"
 import type { CommitRange } from "./kilocode/kilocode.js"
+import type { QwenSubscriptionStatus } from "./providers/qwen-subscription.js" // kilocode_change
 import type { OpenAiCodexRateLimitInfo } from "./providers/openai-codex-rate-limits.js"
 
 // kilocode_change start: Type definitions for Kilo Code-specific features
@@ -269,6 +270,8 @@ export interface ExtensionMessage {
 		| "skillsData"
 		| "askReviewScope" // kilocode_change: Review mode scope selection
 		| "openAiCodexRateLimits"
+		| "qwenSubscriptionStatus" // kilocode_change
+	qwenSubscriptionStatus?: QwenSubscriptionStatus // kilocode_change
 	text?: string
 	// kilocode_change start
 	completionRequestId?: string // Correlation ID from request
@@ -866,6 +869,12 @@ export interface WebviewMessage {
 		| "rooCloudManualUrl"
 		| "claudeCodeSignIn"
 		| "claudeCodeSignOut"
+		| "qwenSubscriptionSignIn" // kilocode_change
+		| "qwenSubscriptionCancel"
+		| "qwenSubscriptionSignOut"
+		| "qwenSubscriptionCheck"
+		| "qwenSubscriptionOpenBrowser"
+		| "qwenSubscriptionOpenPlans"
 		| "openAiCodexSignIn"
 		| "openAiCodexSignOut"
 		| "switchOrganization"

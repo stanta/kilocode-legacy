@@ -35,6 +35,7 @@ export * from "./openai-codex-rate-limits.js"
 export * from "./openrouter.js"
 export * from "./poe.js" // kilocode_change
 export * from "./qwen-code.js"
+export * from "./qwen-subscription.js" // kilocode_change
 export * from "./requesty.js"
 export * from "./roo.js"
 export * from "./sambanova.js"
@@ -72,6 +73,7 @@ import { openAiCodexDefaultModelId } from "./openai-codex.js"
 import { openRouterDefaultModelId } from "./openrouter.js"
 import { poeDefaultModelId } from "./poe.js" // kilocode_change
 import { qwenCodeDefaultModelId } from "./qwen-code.js"
+import { qwenSubscriptionDefaultModelId } from "./qwen-subscription.js" // kilocode_change
 import { requestyDefaultModelId } from "./requesty.js"
 import { rooDefaultModelId } from "./roo.js"
 import { sambaNovaDefaultModelId } from "./sambanova.js"
@@ -177,6 +179,8 @@ export function getProviderDefaultModelId(
 			return ioIntelligenceDefaultModelId
 		case "roo":
 			return rooDefaultModelId
+		case "qwen-subscription": // kilocode_change
+			return qwenSubscriptionDefaultModelId
 		case "qwen-code":
 			return qwenCodeDefaultModelId
 		case "vercel-ai-gateway":

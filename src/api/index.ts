@@ -44,6 +44,7 @@ import {
 	// kilocode_change end
 	ClaudeCodeHandler,
 	QwenCodeHandler,
+	QwenSubscriptionHandler, // kilocode_change
 	SambaNovaHandler,
 	IOIntelligenceHandler,
 	DoubaoHandler,
@@ -223,6 +224,8 @@ export function buildApiHandler(configuration: ProviderSettings): ApiHandler {
 			return new DeepSeekHandler(options)
 		case "doubao":
 			return new DoubaoHandler(options)
+		case "qwen-subscription": // kilocode_change
+			return new QwenSubscriptionHandler(options)
 		case "qwen-code":
 			return new QwenCodeHandler(options)
 		case "moonshot":

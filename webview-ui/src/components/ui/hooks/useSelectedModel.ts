@@ -41,6 +41,7 @@ import {
 	basetenModels,
 	corethinkModels,
 	qwenCodeModels,
+	qwenSubscriptionModelInfo, // kilocode_change
 	litellmDefaultModelInfo,
 	lMStudioDefaultModelInfo,
 	BEDROCK_1M_CONTEXT_MODEL_IDS,
@@ -542,6 +543,10 @@ function getSelectedModel({
 			const id = getValidatedModelId(apiConfiguration.apiModelId, routerModels.roo, defaultModelId)
 			const info = routerModels.roo?.[id]
 			return { id, info }
+		}
+		case "qwen-subscription": { // kilocode_change
+			const id = apiConfiguration.apiModelId || defaultModelId
+			return { id, info: qwenSubscriptionModelInfo(id) }
 		}
 		case "qwen-code": {
 			const id = apiConfiguration.apiModelId ?? defaultModelId

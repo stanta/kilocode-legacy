@@ -106,6 +106,7 @@ import {
 	OpenRouter,
 	ZenMux, // kilocode_change
 	QwenCode,
+	QwenSubscription, // kilocode_change
 	Requesty,
 	Roo,
 	SambaNova,
@@ -378,6 +379,7 @@ const ApiOptions = ({
 	const onProviderChange = useCallback(
 		(value: ProviderName) => {
 			setApiConfigurationField("apiProvider", value)
+			if (value === "qwen-subscription") setApiConfigurationField("apiModelId", "", false) // kilocode_change
 
 			// It would be much easier to have a single attribute that stores
 			// the modelId, but we have a separate attribute for each of
@@ -516,7 +518,7 @@ const ApiOptions = ({
 
 		// kilocode_change start
 		// Providers that don't have documentation pages yet
-		const excludedProviders = ["moonshot", "chutes", "cerebras", "litellm", "zai", "qwen-code", "minimax", "oca"]
+		const excludedProviders = ["moonshot", "chutes", "cerebras", "litellm", "zai", "qwen-code", "qwen-subscription", "minimax", "oca"]
 
 		// Skip documentation link when the provider is excluded because documentation is not available
 		if (excludedProviders.includes(selectedProvider)) {
@@ -887,6 +889,11 @@ const ApiOptions = ({
 				/>
 			)}
 
+			{/* kilocode_change start */}
+			{selectedProvider === "qwen-subscription" && (
+				<QwenSubscription apiConfiguration={apiConfiguration} setApiConfigurationField={setApiConfigurationField} />
+			)}
+			{/* kilocode_change end */}
 			{selectedProvider === "qwen-code" && (
 				<QwenCode
 					apiConfiguration={apiConfiguration}

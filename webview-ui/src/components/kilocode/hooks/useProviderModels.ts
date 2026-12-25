@@ -34,6 +34,7 @@ import {
 	unboundDefaultModelId,
 	litellmDefaultModelId,
 	qwenCodeModels,
+	qwenSubscriptionDefaultModelId, // kilocode_change
 	qwenCodeDefaultModelId,
 	claudeCodeModels,
 	claudeCodeDefaultModelId,
@@ -231,6 +232,8 @@ export const getModelsByProvider = ({
 				defaultModel: claudeCodeDefaultModelId,
 			}
 		}
+		case "qwen-subscription": // kilocode_change
+			return { models: {}, defaultModel: qwenSubscriptionDefaultModelId }
 		case "qwen-code": {
 			return {
 				models: qwenCodeModels,
