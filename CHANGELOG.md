@@ -1,5 +1,39 @@
 # kilo-code
 
+## 5.19.0
+
+### Minor Changes
+
+- [`a613475`](https://github.com/Kilo-Org/kilocode-legacy/commit/a613475c5266f17fbc862a8cc177ebbdef890797) Thanks [@stanta](https://github.com/stanta)! - Add GPT-6.3 Astra to the ChatGPT subscription provider for accounts with access.
+
+- [`fff608e`](https://github.com/Kilo-Org/kilocode-legacy/commit/fff608ef9f7346f516ad4aecb288caea4f6a55ce) Thanks [@stanta](https://github.com/stanta)! - Add GLM-5.4 with image support and required reasoning to international and China Z.ai API and Coding Plan options.
+
+- [`3ba0469`](https://github.com/Kilo-Org/kilocode-legacy/commit/3ba0469ba00077819271a4c371e722eb3d91e71b) Thanks [@stanta](https://github.com/stanta)! - Add GPT-6.2 Sol and Astra to ChatGPT subscriptions, select Sol by default, and align context and reasoning settings with Codex.
+
+- [`73f42d9`](https://github.com/Kilo-Org/kilocode-legacy/commit/73f42d90baa41e15ac2c7706d5c5eef8c4c9fc3e) Thanks [@stanta](https://github.com/stanta)! - DeepSeek: добавлена поддержка моделей V4 Pro и V4 Flash с управлением режимом мышления и уровнем рассуждений (reasoning_effort).
+
+- [`0d633de`](https://github.com/Kilo-Org/kilocode-legacy/commit/0d633de2035c1e7e0c8de5a1bff244972e97d6c1) Thanks [@stanta](https://github.com/stanta)! - Add `/export_all_sessions` and `/export_all_dialogs` export commands for current project session backups, including raw task files and text-only dialog histories.
+
+- [`43fef33`](https://github.com/Kilo-Org/kilocode-legacy/commit/43fef3369134cfd54f21f27abf2e0c91889e809c) Thanks [@stanta](https://github.com/stanta)! - Add a command to export project dialog history for local search.
+
+- [`14c3f4e`](https://github.com/Kilo-Org/kilocode-legacy/commit/14c3f4e3f80d53406172caa7d2cef0654373258b) Thanks [@stanta](https://github.com/stanta)! - Update ChatGPT subscription models with GPT-6.1 Sol, GPT-6 Sol, and GPT-6 Luna, and remove retired models.
+
+### Patch Changes
+
+- [`b5b382a`](https://github.com/Kilo-Org/kilocode-legacy/commit/b5b382a3bb0aefba5b3ea2ef305ec7735977779d) Thanks [@stanta](https://github.com/stanta)! - Automatically condense the conversation and retry (up to 3 times) when a provider rejects a request for exceeding the model's context window, instead of failing the request immediately.
+
+- [`d55af32`](https://github.com/Kilo-Org/kilocode-legacy/commit/d55af327ebca34c676b5a049caec2429d610e376) Thanks [@stanta](https://github.com/stanta)! - DeepSeek: исправлена ошибка 400 при переключении провайдера — assistant-сообщения с tool calls теперь передают reasoning_content
+
+- [`23dda7f`](https://github.com/Kilo-Org/kilocode-legacy/commit/23dda7f3d49c9a4a65eb7b6d7839fa9d84b3e4cb) Thanks [@stanta](https://github.com/stanta)! - Keep each Agent Manager session on its selected model when starting, resuming, and re-authenticating.
+
+- [`23dda7f`](https://github.com/Kilo-Org/kilocode-legacy/commit/23dda7f3d49c9a4a65eb7b6d7839fa9d84b3e4cb) Thanks [@stanta](https://github.com/stanta)! - Add project-configurable dialog session storage.
+
+- [`fddce67`](https://github.com/Kilo-Org/kilocode-legacy/commit/fddce67ab22bde63f9da1f1b567530e9094df152) Thanks [@stanta](https://github.com/stanta)! - Keep interrupted tasks available and recover sessions missing their conversation history file.
+
+- [`bbb8d1f`](https://github.com/Kilo-Org/kilocode-legacy/commit/bbb8d1f56eb12446e6d9e44d6422433b791525ce) Thanks [@stanta](https://github.com/stanta)! - Refresh available skills after every user interaction and use recent agent context when choosing the next skill.
+
+- [`12f0ba9`](https://github.com/Kilo-Org/kilocode-legacy/commit/12f0ba985e2c010d9c546ff28a1de64d3318c619) Thanks [@stanta](https://github.com/stanta)! - Add an experimental bounded task execution state to keep long-running task context compact and resumable.
+
 ## 5.17.0
 
 ### Minor Changes
