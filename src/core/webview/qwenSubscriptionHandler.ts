@@ -16,6 +16,7 @@ export async function handleQwenSubscriptionMessage(provider: ClineProvider, act
 	const check = async () => {
 		const current = generation
 		if (signingIn) { post({ connected: false, phase: "waiting", device }); return }
+		post({ connected: false, phase: "checking" })
 		const status = await getQwenSubscriptionStatus()
 		if (current === generation) post(status)
 	}
@@ -60,6 +61,9 @@ export async function handleQwenSubscriptionMessage(provider: ClineProvider, act
 				return
 			case "qwenSubscriptionOpenBrowser":
 				if (device && device.expiresAt > Date.now()) await vscode.env.openExternal(vscode.Uri.parse(device.url))
+				return
+			case "qwenSubscriptionCopyCode":
+				if (device && device.expiresAt > Date.now()) await vscode.env.clipboard.writeText(device.userCode)
 				return
 			case "qwenSubscriptionOpenPlans":
 				await vscode.env.openExternal(vscode.Uri.parse(QWEN_PLANS_URL))

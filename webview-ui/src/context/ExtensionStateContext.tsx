@@ -413,6 +413,10 @@ export const ExtensionStateContextProvider: React.FC<{ children: React.ReactNode
 		(event: MessageEvent) => {
 			const message: ExtensionMessage = event.data
 			switch (message.type) {
+				case "qwenSubscriptionStatus": { // kilocode_change
+					setState((previous) => ({ ...previous, qwenSubscriptionStatus: message.qwenSubscriptionStatus }))
+					break
+				}
 				case "state": {
 					const newState = message.state!
 					setState((prevState) => mergeExtensionState(prevState, newState))
@@ -557,6 +561,12 @@ export const ExtensionStateContextProvider: React.FC<{ children: React.ReactNode
 		}
 		setPrevCloudIsAuthenticated(currentAuth)
 	}, [state.cloudIsAuthenticated, prevCloudIsAuthenticated, state.apiConfiguration?.apiProvider])
+
+	useEffect(() => {
+		if (state.apiConfiguration?.apiProvider === "qwen-subscription") {
+			vscode.postMessage({ type: "qwenSubscriptionCheck" })
+		}
+	}, [state.apiConfiguration?.apiProvider]) // kilocode_change
 
 	const contextValue: ExtensionStateContextType = {
 		...state,

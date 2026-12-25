@@ -14,10 +14,6 @@ function delay(ms: number, signal?: AbortSignal): Promise<void> {
   return sleep(ms, undefined, { signal })
 }
 
-function composeAbortSignals(signals: AbortSignal[]) {
-  return { signal: AbortSignal.any(signals), cleanup: () => undefined }
-}
-
 const deviceSchema = z.object({
   device_code: z.string().min(1),
   user_code: z.string().min(1),
@@ -129,11 +125,9 @@ export class QwenSubscriptionOAuthClient {
     accessToken?: string,
   ): Promise<T> {
     const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
-    const composed = composeAbortSignals(
-      signal ? [signal, timeout] : [timeout],
-    );
+    const requestSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
     try {
-      composed.signal.throwIfAborted();
+      requestSignal.throwIfAborted();
       const response = await fetch(
         `${this.config.baseUrl}/api/oauth/${endpoint}`,
         {
@@ -149,12 +143,12 @@ export class QwenSubscriptionOAuthClient {
           },
           ...(form ? { body: new URLSearchParams(form).toString() } : {}),
           redirect: 'error',
-          signal: composed.signal,
+          signal: requestSignal,
         },
       );
       if (response.ok && !schema) return undefined as T;
       const data: unknown = await response.json().catch(() => undefined);
-      composed.signal.throwIfAborted();
+      requestSignal.throwIfAborted();
       if (!response.ok) {
         const parsed = errorSchema.safeParse(data);
         throw new QwenSubscriptionOAuthError(
@@ -183,8 +177,6 @@ export class QwenSubscriptionOAuthClient {
               ? 'revoke'
               : 'userinfo',
       );
-    } finally {
-      composed.cleanup();
     }
   }
 
@@ -232,15 +224,18 @@ export class QwenSubscriptionOAuthClient {
       }
       try {
         const remaining = authorization.expiresAt - Date.now();
-        const deadline = AbortSignal.timeout(Math.max(1, remaining));
-        const requestSignal = signal ? AbortSignal.any([signal, deadline]) : deadline;
-        return await this.request('token', tokenSchema, requestSignal, {
+        const deadline = remaining <= REQUEST_TIMEOUT_MS ? AbortSignal.timeout(Math.max(1, Math.floor(remaining))) : undefined;
+        const requestSignal = deadline ? (signal ? AbortSignal.any([signal, deadline]) : deadline) : signal;
+        const tokens = await this.request('token', tokenSchema, requestSignal, {
           grant_type: 'urn:ietf:params:oauth:grant-type:device_code',
           client_id: this.config.clientId,
           device_code: authorization.device_code,
         });
+        if (Date.now() >= authorization.expiresAt) throw new QwenSubscriptionOAuthError('expired_token', undefined, undefined, undefined, 'exchange');
+        return tokens;
       } catch (error) {
         signal?.throwIfAborted();
+        if (Date.now() >= authorization.expiresAt) throw new QwenSubscriptionOAuthError('expired_token', undefined, undefined, undefined, 'exchange');
         if (!(error instanceof QwenSubscriptionOAuthError)) throw error;
         if (error.status === 400 && error.code === 'authorization_pending') {
           waitMs = interval;

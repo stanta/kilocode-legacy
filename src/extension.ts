@@ -29,7 +29,8 @@ import { DIFF_VIEW_URI_SCHEME } from "./integrations/editor/DiffViewProvider"
 import { TerminalRegistry } from "./integrations/terminal/TerminalRegistry"
 import { claudeCodeOAuthManager } from "./integrations/claude-code/oauth"
 import { openAiCodexOAuthManager } from "./integrations/openai-codex/oauth"
-import { qwenSubscriptionOAuthManager } from "./integrations/qwen-subscription/oauth" // kilocode_change
+import { qwenSubscriptionOAuthManager, QWEN_SUBSCRIPTION_CREDENTIALS_KEY } from "./integrations/qwen-subscription/oauth" // kilocode_change
+import { invalidateQwenSubscriptionModels } from "./integrations/qwen-subscription/models" // kilocode_change
 import { McpServerManager } from "./services/mcp/McpServerManager"
 import { CodeIndexManager } from "./services/code-index/manager"
 import { registerCommitMessageProvider } from "./services/commit-message"
@@ -182,6 +183,22 @@ export async function activate(context: vscode.ExtensionContext) {
 	// Initialize OpenAI Codex OAuth manager for ChatGPT subscription-based access.
 	openAiCodexOAuthManager.initialize(context, (message) => outputChannel.appendLine(message))
 	qwenSubscriptionOAuthManager.initialize(context) // kilocode_change
+	// kilocode_change start
+	let qwenRevision: string | undefined
+	context.subscriptions.push(context.secrets.onDidChange(async (event) => {
+		if (event.key !== QWEN_SUBSCRIPTION_CREDENTIALS_KEY) return
+		const revision = await qwenSubscriptionOAuthManager.getSessionRevision().catch(() => undefined)
+		invalidateQwenSubscriptionModels(revision)
+		if (revision !== qwenRevision) {
+			qwenRevision = revision
+			const visible = ClineProvider.getVisibleInstance()
+			if (visible) {
+				const { handleQwenSubscriptionMessage } = await import("./core/webview/qwenSubscriptionHandler")
+				await handleQwenSubscriptionMessage(visible, "qwenSubscriptionCheck")
+			}
+		}
+	}))
+	// kilocode_change end
 
 	// Get default commands from configuration.
 	const defaultCommands = vscode.workspace.getConfiguration(Package.name).get<string[]>("allowedCommands") || []

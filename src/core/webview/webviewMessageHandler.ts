@@ -3346,6 +3346,7 @@ export const webviewMessageHandler = async (
 		case "qwenSubscriptionSignOut":
 		case "qwenSubscriptionCheck":
 		case "qwenSubscriptionOpenBrowser":
+		case "qwenSubscriptionCopyCode":
 		case "qwenSubscriptionOpenPlans": {
 			const { handleQwenSubscriptionMessage } = await import("./qwenSubscriptionHandler")
 			await handleQwenSubscriptionMessage(provider, message.type)

@@ -87,7 +87,7 @@ function getValidatedModelId(
 export const useSelectedModel = (apiConfiguration?: ProviderSettings) => {
 	const provider = apiConfiguration?.apiProvider || "anthropic"
 	// kilocode_change start
-	const { kilocodeDefaultModel, virtualQuotaActiveModel } = useExtensionState()
+	const { kilocodeDefaultModel, virtualQuotaActiveModel, qwenSubscriptionStatus } = useExtensionState()
 	const lmStudioModelId = provider === "lmstudio" ? apiConfiguration?.lmStudioModelId : undefined
 	const ollamaModelId = provider === "ollama" ? apiConfiguration?.ollamaModelId : undefined
 	// kilocode_change end
@@ -147,6 +147,7 @@ export const useSelectedModel = (apiConfiguration?: ProviderSettings) => {
 					kilocodeDefaultModel,
 					ollamaModels: (ollamaModels.data || undefined) as ModelRecord | undefined,
 					virtualQuotaActiveModel, // kilocode_change: Pass virtual quota active model
+					qwenSubscriptionModels: qwenSubscriptionStatus?.models, // kilocode_change
 				})
 			: { id: getProviderDefaultModelId(provider), info: undefined }
 
@@ -176,6 +177,7 @@ function getSelectedModel({
 	kilocodeDefaultModel,
 	ollamaModels,
 	virtualQuotaActiveModel, //kilocode_change
+	qwenSubscriptionModels, // kilocode_change
 }: {
 	provider: ProviderName
 	apiConfiguration: ProviderSettings
@@ -185,6 +187,7 @@ function getSelectedModel({
 	kilocodeDefaultModel: string
 	ollamaModels: ModelRecord | undefined
 	virtualQuotaActiveModel?: { id: string; info: ModelInfo } //kilocode_change
+	qwenSubscriptionModels?: ModelRecord // kilocode_change
 }): { id: string; info: ModelInfo | undefined } {
 	// the `undefined` case are used to show the invalid selection to prevent
 	// users from seeing the default model if their selection is invalid
@@ -546,7 +549,7 @@ function getSelectedModel({
 		}
 		case "qwen-subscription": { // kilocode_change
 			const id = apiConfiguration.apiModelId || defaultModelId
-			return { id, info: qwenSubscriptionModelInfo(id) }
+			return { id, info: qwenSubscriptionModels?.[id] ?? qwenSubscriptionModelInfo(id) }
 		}
 		case "qwen-code": {
 			const id = apiConfiguration.apiModelId ?? defaultModelId

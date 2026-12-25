@@ -73,6 +73,8 @@ export interface SingleCompletionHandler {
 }
 
 export interface ApiHandlerCreateMessageMetadata {
+	/** Abort signal for providers supporting request cancellation. */
+	signal?: AbortSignal // kilocode_change
 	/**
 	 * Task ID used for tracking and provider-specific features:
 	 * - DeepInfra: Used as prompt_cache_key for caching

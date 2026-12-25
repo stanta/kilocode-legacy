@@ -403,7 +403,7 @@ export const getOptionsForProvider = (provider: ProviderName, apiConfiguration?:
 export const useProviderModels = (apiConfiguration?: ProviderSettings) => {
 	const provider = apiConfiguration?.apiProvider || "anthropic"
 
-	const { kilocodeDefaultModel } = useExtensionState()
+	const { kilocodeDefaultModel, qwenSubscriptionStatus } = useExtensionState()
 
 	const routerModels = useRouterModels({
 		openRouterBaseUrl: apiConfiguration?.openRouterBaseUrl,
@@ -435,8 +435,8 @@ export const useProviderModels = (apiConfiguration?: ProviderSettings) => {
 
 	return {
 		provider,
-		providerModels: models as ModelRecord,
-		providerDefaultModel: defaultModel,
+		providerModels: provider === "qwen-subscription" ? qwenSubscriptionStatus?.models ?? {} : models as ModelRecord,
+		providerDefaultModel: provider === "qwen-subscription" ? Object.keys(qwenSubscriptionStatus?.models ?? {})[0] ?? "" : defaultModel,
 		isLoading: routerModels.isLoading,
 		isError: routerModels.isError,
 	}

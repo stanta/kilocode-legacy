@@ -6,7 +6,7 @@ import { QwenSubscriptionOAuthError } from "./oauth-client"
 
 export function describeQwenError(error: unknown): string {
 	if (error instanceof QwenSubscriptionOAuthError) {
-		if (error.status === 402) return "Qwen subscription quota exhausted. Check your Qwen plan."
+		if (error.status === 402) return error.description ?? "Qwen subscription quota exhausted. Check your Qwen plan."
 		if (error.status === 403) return "Qwen denied access. Check your account and subscription."
 		if (error.status === 429) return "Qwen rate limit reached. Try again later."
 		return `Qwen authorization: ${error.code}`
@@ -20,16 +20,19 @@ export async function getQwenSubscriptionStatus(): Promise<QwenSubscriptionStatu
 	try {
 		connected = await qwenSubscriptionOAuthManager.isAuthenticated()
 		if (!connected) { clearQwenSubscriptionModels(); return { connected, phase: "idle" } }
-		const info = await qwenSubscriptionOAuthManager.getUserInfo()
+		const access = await qwenSubscriptionOAuthManager.getAccess()
+		const info = await qwenSubscriptionOAuthManager.getUserInfo(access)
 		const plan = info.member_type.toLowerCase()
 		const account = { connected, email: info.email, plan }
 		if (plan !== "plus" && plan !== "pro") {
 			clearQwenSubscriptionModels()
 			return { ...account, phase: "purchase" }
 		}
-		const { models } = await getQwenSubscriptionModels(true)
+		const { models } = await getQwenSubscriptionModels(true, access)
 		return { ...account, phase: "ready", models }
 	} catch (error) {
+		connected = await qwenSubscriptionOAuthManager.isAuthenticated().catch(() => false)
+		if (!connected) clearQwenSubscriptionModels()
 		return { connected, phase: "error", error: describeQwenError(error) }
 	}
 }

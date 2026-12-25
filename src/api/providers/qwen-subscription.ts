@@ -12,6 +12,7 @@ import { XmlMatcher } from "../../utils/xml-matcher"
 import { NativeToolCallParser } from "../../core/assistant-message/NativeToolCallParser"
 import { qwenSubscriptionOAuthManager, type QwenAccess } from "../../integrations/qwen-subscription/oauth"
 import { getCachedQwenSubscriptionModels, getQwenSubscriptionModels } from "../../integrations/qwen-subscription/models"
+import { qwenGatewayError } from "../../integrations/qwen-subscription/gateway-error"
 import { QWEN_SUBSCRIPTION_BASE_URL } from "../../integrations/qwen-subscription/oauth-config"
 import { getApiRequestTimeout } from "./utils/timeout-config"
 
@@ -33,8 +34,9 @@ export class QwenSubscriptionHandler extends BaseProvider implements SingleCompl
 		return { access, id, info: models[id] }
 	}
 
-	private async request<T>(access: QwenAccess, send: (client: OpenAI) => Promise<T>): Promise<T> {
+	private async request<T>(access: QwenAccess, send: (client: OpenAI) => Promise<T>, signal?: AbortSignal): Promise<T> {
 		for (let attempt = 0; ; attempt++) {
+			signal?.throwIfAborted()
 			await qwenSubscriptionOAuthManager.assertCurrent(access)
 			const client = new OpenAI({
 				apiKey: access.token, baseURL: QWEN_SUBSCRIPTION_BASE_URL,
@@ -43,8 +45,15 @@ export class QwenSubscriptionHandler extends BaseProvider implements SingleCompl
 			})
 			try { return await send(client) }
 			catch (error) {
-				if (attempt !== 0 || !(error instanceof OpenAI.APIError) || error.status !== 401) throw error
-				access = await qwenSubscriptionOAuthManager.getAccess(access)
+				signal?.throwIfAborted()
+				if (error instanceof OpenAI.APIError && error.status === 401 && attempt === 0) {
+					access = await qwenSubscriptionOAuthManager.getAccess(access)
+					continue
+				}
+				if (error instanceof OpenAI.APIError && error.status) {
+					throw qwenGatewayError(error.status, error.error, error.headers ?? undefined)
+				}
+				throw error
 			}
 		}
 	}
@@ -60,6 +69,7 @@ export class QwenSubscriptionHandler extends BaseProvider implements SingleCompl
 	}
 
 	override async *createMessage(systemPrompt: string, messages: Anthropic.Messages.MessageParam[], metadata?: ApiHandlerCreateMessageMetadata): ApiStream {
+		metadata?.signal?.throwIfAborted()
 		const model = await this.authenticatedModel()
 		const tools = model.info.supportsNativeTools && metadata?.toolProtocol !== "xml" ? metadata?.tools : undefined
 		const params: OpenAI.Chat.Completions.ChatCompletionCreateParamsStreaming = {
@@ -71,10 +81,11 @@ export class QwenSubscriptionHandler extends BaseProvider implements SingleCompl
 			...this.thinking(model.info),
 			...(tools?.length ? { tools, tool_choice: metadata?.tool_choice, parallel_tool_calls: metadata?.parallelToolCalls ?? false } : {}),
 		}
-		const stream = await this.request(model.access, (client) => client.chat.completions.create(params))
+		const stream = await this.request(model.access, (client) => client.chat.completions.create(params, { signal: metadata?.signal }), metadata?.signal)
 		const matcher = new XmlMatcher("think", (chunk) => ({ type: chunk.matched ? "reasoning" : "text", text: chunk.data }) as const)
 		try {
 			for await (const chunk of stream) {
+				metadata?.signal?.throwIfAborted()
 				const choice = chunk.choices[0]
 				const delta = choice?.delta
 				if (delta?.content) yield* matcher.update(delta.content)

@@ -28,7 +28,6 @@ const schema = z.object({
 	}).optional(),
 })
 type Stored = z.infer<typeof schema>
-type Session = NonNullable<Stored["session"]>
 export type QwenAccess = { token: string; revision: string }
 export type QwenDeviceInfo = { url: string; userCode: string; expiresAt: number }
 
@@ -50,12 +49,22 @@ export class QwenSubscriptionOAuthManager {
 	private async read(): Promise<Stored> {
 		const raw = await this.requireContext().secrets.get(QWEN_SUBSCRIPTION_CREDENTIALS_KEY)
 		if (!raw) return {}
-		const stored = schema.parse(JSON.parse(raw))
+		let stored: Stored
+		try { stored = schema.parse(JSON.parse(raw)) }
+		catch { throw new QwenSubscriptionOAuthError("credentials_error", undefined, "Invalid local Qwen credentials") }
 		const config = getQwenOAuthConfig()
 		if (stored.session && (stored.session.clientId !== config.clientId || stored.session.baseUrl !== config.baseUrl)) {
-			throw new Error("Qwen subscription credentials belong to a different OAuth registration")
+			throw new QwenSubscriptionOAuthError("credentials_error", undefined, "Qwen credentials belong to a different OAuth registration")
 		}
 		return stored
+	}
+
+	private async readForExplicitLoginOrLogout(): Promise<Stored> {
+		try { return await this.read() }
+		catch (error) {
+			if (error instanceof QwenSubscriptionOAuthError && error.code === "credentials_error") return {}
+			throw error
+		}
 	}
 
 	private async write(value: Stored): Promise<void> {
@@ -85,8 +94,9 @@ export class QwenSubscriptionOAuthManager {
 		try {
 			await this.locked(async () => {
 				signal.throwIfAborted()
-				await this.write({ ...await this.read(), attempt })
+				await this.write({ ...await this.readForExplicitLoginOrLogout(), attempt })
 			})
+			signal.throwIfAborted()
 			const device: QwenSubscriptionDeviceAuthorization = await this.client.requestDeviceAuthorization(signal)
 			signal.throwIfAborted()
 			onDevice({ url: getAuthorizationUrl(device.user_code), userCode: device.user_code, expiresAt: device.expiresAt })
@@ -111,8 +121,12 @@ export class QwenSubscriptionOAuthManager {
 		this.pending?.abort()
 	}
 
+	async getSessionRevision(): Promise<string | undefined> {
+		return (await this.read()).session?.revision
+	}
+
 	async isAuthenticated(): Promise<boolean> {
-		return Boolean((await this.read()).session)
+		return Boolean(await this.getSessionRevision())
 	}
 
 	async getAccess(rejected?: QwenAccess): Promise<QwenAccess> {
@@ -144,8 +158,9 @@ export class QwenSubscriptionOAuthManager {
 		}
 	}
 
-	async getUserInfo() {
-		let access = await this.getAccess()
+	async getUserInfo(initialAccess?: QwenAccess) {
+		let access = initialAccess ?? await this.getAccess()
+		await this.assertCurrent(access)
 		try {
 			const info = await this.client.getUserInfo(access.token)
 			await this.assertCurrent(access)
@@ -162,7 +177,7 @@ export class QwenSubscriptionOAuthManager {
 	async signOut(): Promise<void> {
 		this.cancelSignIn()
 		const token = await this.locked(async () => {
-			const stored = await this.read()
+			const stored = await this.readForExplicitLoginOrLogout()
 			await this.write({})
 			return stored.session?.refresh_token
 		})

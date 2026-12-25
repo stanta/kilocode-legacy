@@ -1,6 +1,8 @@
 // kilocode_change - new file
-import { useEffect, useState } from "react"
-import type { ExtensionMessage, ProviderSettings, QwenSubscriptionStatus } from "@roo-code/types"
+import { useEffect } from "react"
+import type { ProviderSettings, QwenSubscriptionStatus } from "@roo-code/types"
+import { useExtensionState } from "@src/context/ExtensionStateContext"
+import { filterModels } from "../utils/organizationFilters"
 import { Button } from "@src/components/ui"
 import { vscode } from "@src/utils/vscode"
 
@@ -10,18 +12,10 @@ interface Props {
 }
 
 export function QwenSubscription({ apiConfiguration, setApiConfigurationField }: Props) {
-	const [status, setStatus] = useState<QwenSubscriptionStatus>({ connected: false, phase: "checking" })
-	const ids = Object.keys(status.models ?? {})
-	useEffect(() => {
-		const receive = (event: MessageEvent<ExtensionMessage>) => {
-			if (event.data.type === "qwenSubscriptionStatus" && event.data.qwenSubscriptionStatus) {
-				setStatus(event.data.qwenSubscriptionStatus)
-			}
-		}
-		window.addEventListener("message", receive)
-		vscode.postMessage({ type: "qwenSubscriptionCheck" })
-		return () => window.removeEventListener("message", receive)
-	}, [])
+	const { qwenSubscriptionStatus, organizationAllowList } = useExtensionState()
+	const status: QwenSubscriptionStatus = qwenSubscriptionStatus ?? { connected: false, phase: "checking" }
+	const ids = Object.keys(filterModels(status.models ?? {}, "qwen-subscription", organizationAllowList) ?? {})
+	useEffect(() => { vscode.postMessage({ type: "qwenSubscriptionCheck" }) }, [])
 	const first = ids[0]
 	useEffect(() => {
 		if (first && !apiConfiguration.apiModelId) setApiConfigurationField("apiModelId", first, false)
@@ -36,14 +30,14 @@ export function QwenSubscription({ apiConfiguration, setApiConfigurationField }:
 			{waiting && status.device && (
 				<div className="flex flex-col gap-2">
 					<div>Confirm this code in your browser: <strong>{status.device.userCode}</strong></div>
-					<Button onClick={() => vscode.postMessage({ type: "qwenSubscriptionOpenBrowser" })}>Open Qwen</Button>
+					<div className="flex gap-2">
+						<Button onClick={() => vscode.postMessage({ type: "qwenSubscriptionOpenBrowser" })}>Open Qwen</Button>
+						<Button variant="secondary" onClick={() => vscode.postMessage({ type: "qwenSubscriptionCopyCode" })}>Copy code</Button>
+					</div>
 				</div>
 			)}
 			<div className="flex flex-wrap gap-2">
-				{!status.connected && !busy && <Button onClick={() => {
-					setStatus({ connected: false, phase: "waiting" })
-					vscode.postMessage({ type: "qwenSubscriptionSignIn" })
-				}}>Sign in to Qwen</Button>}
+				{!status.connected && !busy && <Button onClick={() => vscode.postMessage({ type: "qwenSubscriptionSignIn" })}>Sign in to Qwen</Button>}
 				{waiting && <Button variant="secondary" onClick={() => vscode.postMessage({ type: "qwenSubscriptionCancel" })}>Cancel</Button>}
 				{!busy && <Button variant="secondary" onClick={() => vscode.postMessage({ type: "qwenSubscriptionCheck" })}>Check account</Button>}
 				{status.connected && !waiting && <Button variant="secondary" onClick={() => vscode.postMessage({ type: "qwenSubscriptionSignOut" })}>Sign out</Button>}

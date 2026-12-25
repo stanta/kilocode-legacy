@@ -3,7 +3,7 @@ import { z } from "zod"
 import { qwenSubscriptionModelInfo, type ModelRecord } from "@roo-code/types"
 import { qwenSubscriptionOAuthManager, type QwenAccess } from "./oauth"
 import { QWEN_SUBSCRIPTION_BASE_URL } from "./oauth-config"
-import { QwenSubscriptionOAuthError, retryAfterMs } from "./oauth-client"
+import { qwenGatewayError } from "./gateway-error"
 
 const catalogSchema = z.object({
 	data: z.array(z.object({
@@ -24,6 +24,9 @@ export function parseQwenSubscriptionModels(payload: unknown): ModelRecord {
 let cache: { revision: string; models: ModelRecord; expires: number } | undefined
 export function clearQwenSubscriptionModels(): void { cache = undefined }
 export function getCachedQwenSubscriptionModels(): ModelRecord { return cache?.models ?? {} }
+export function invalidateQwenSubscriptionModels(revision: string | undefined): void {
+	if (cache && cache.revision !== revision) clearQwenSubscriptionModels()
+}
 
 async function requestModels(access: QwenAccess): Promise<Response> {
 	return fetch(`${QWEN_SUBSCRIPTION_BASE_URL}/models`, {
@@ -44,7 +47,7 @@ export async function getQwenSubscriptionModels(force = false, initialAccess?: Q
 		access = await qwenSubscriptionOAuthManager.getAccess(access)
 		response = await requestModels(access)
 	}
-	if (!response.ok) throw new QwenSubscriptionOAuthError("models_request_failed", response.status, undefined, retryAfterMs(response.headers.get("Retry-After")))
+	if (!response.ok) throw qwenGatewayError(response.status, await response.json().catch(() => undefined), response.headers)
 	const models = parseQwenSubscriptionModels(await response.json())
 	await qwenSubscriptionOAuthManager.assertCurrent(access)
 	if (Object.keys(models).length === 0) throw new Error("No Qwen subscription models available")

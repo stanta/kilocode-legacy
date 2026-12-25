@@ -672,6 +672,7 @@ export type ExtensionState = Pick<
 	showDiffStats?: boolean // kilocode_change: Show diff stats in task header
 	claudeCodeIsAuthenticated?: boolean
 	openAiCodexIsAuthenticated?: boolean
+	qwenSubscriptionStatus?: QwenSubscriptionStatus // kilocode_change
 	debug?: boolean
 	speechToTextStatus?: { available: boolean; reason?: "openaiKeyMissing" | "ffmpegNotInstalled" } // kilocode_change: Speech-to-text availability status with failure reason
 	appendSystemPrompt?: string // kilocode_change: Custom text to append to system prompt (CLI only)
@@ -874,6 +875,7 @@ export interface WebviewMessage {
 		| "qwenSubscriptionSignOut"
 		| "qwenSubscriptionCheck"
 		| "qwenSubscriptionOpenBrowser"
+		| "qwenSubscriptionCopyCode"
 		| "qwenSubscriptionOpenPlans"
 		| "openAiCodexSignIn"
 		| "openAiCodexSignOut"
