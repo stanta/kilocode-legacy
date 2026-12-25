@@ -37,7 +37,7 @@ export const openAiCodexModels = {
 	// Only the existing text/image, single-agent path is enabled (not audio, Ultra, or Persistent).
 	"gpt-6.3-astra": {
 		maxTokens: 128_000,
-		contextWindow: 272_000,
+		contextWindow: 500_000,
 		supportsNativeTools: true,
 		defaultToolProtocol: "native",
 		includedTools: ["apply_patch"],
