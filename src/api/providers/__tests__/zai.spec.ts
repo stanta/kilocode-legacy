@@ -41,6 +41,101 @@ describe("ZAiHandler", () => {
 		mockCreate = (OpenAI as unknown as any)().chat.completions.create
 	})
 
+	// kilocode_change start
+	describe("GLM-5.4", () => {
+		const apiLines = ["international_coding", "international_api", "china_coding", "china_api"] as const
+
+		it.each(apiLines)("should expose documented multimodal capabilities on %s", (zaiApiLine) => {
+			const model = new ZAiHandler({ apiModelId: "glm-5.4", zaiApiLine }).getModel()
+			const isChina = zaiApiLine.startsWith("china")
+
+			expect(model.id).toBe("glm-5.4")
+			expect(model.info).toMatchObject({
+				contextWindow: 1_000_000,
+				maxTokens: 131_072,
+				supportsImages: true,
+				supportsNativeTools: true,
+				defaultToolProtocol: "native",
+				supportsPromptCache: true,
+				supportsReasoningEffort: ["low", "high", "max"],
+				reasoningEffort: "max",
+				requiredReasoningEffort: true,
+				preserveReasoning: true,
+				inputPrice: isChina ? 1.1 : 1.4,
+				outputPrice: isChina ? 3.85 : 4.4,
+				cacheReadsPrice: isChina ? 0.28 : 0.26,
+				cacheWritesPrice: 0,
+			})
+		})
+
+		for (const zaiApiLine of apiLines) {
+			it.each([undefined, "low", "high", "max"] as const)(
+				`should send images, tools, and required thinking on ${zaiApiLine} with effort %s`,
+				async (reasoningEffort) => {
+					const modelHandler = new ZAiHandler({
+						apiModelId: "glm-5.4",
+						zaiApiKey: "test-zai-api-key",
+						zaiApiLine,
+						enableReasoningEffort: false,
+						reasoningEffort,
+					})
+					const tools: OpenAI.Chat.ChatCompletionTool[] = [
+						{
+							type: "function",
+							function: {
+								name: "inspect_image",
+								description: "Inspect the supplied image",
+								parameters: { type: "object", properties: {} },
+							},
+						},
+					]
+					mockCreate.mockImplementationOnce(async function* () {
+						yield { choices: [{ delta: { content: "Image inspected" } }] }
+					})
+					const stream = modelHandler.createMessage(
+						"system prompt",
+						[
+							{
+								role: "user",
+								content: [
+									{ type: "text", text: "Inspect this image" },
+									{
+										type: "image",
+										source: { type: "base64", media_type: "image/png", data: "aW1hZ2U=" },
+									},
+								],
+							},
+						],
+						{ taskId: "glm54-test", tools, toolProtocol: "native" },
+					)
+					expect((await stream.next()).value).toEqual({ type: "text", text: "Image inspected" })
+					await stream.return(undefined)
+
+					expect(mockCreate).toHaveBeenCalledWith(
+						expect.objectContaining({
+							model: "glm-5.4",
+							stream: true,
+							thinking: { type: "enabled" },
+							reasoning_effort: reasoningEffort ?? "max",
+							tools: expect.arrayContaining([expect.objectContaining({ type: "function" })]),
+							messages: [
+								{ role: "system", content: "system prompt" },
+								{
+									role: "user",
+									content: [
+										{ type: "text", text: "Inspect this image" },
+										{ type: "image_url", image_url: { url: "data:image/png;base64,aW1hZ2U=" } },
+									],
+								},
+							],
+						}),
+					)
+				},
+			)
+		}
+	})
+	// kilocode_change end
+
 	describe("International Z AI", () => {
 		beforeEach(() => {
 			handler = new ZAiHandler({ zaiApiKey: "test-zai-api-key", zaiApiLine: "international_coding" })

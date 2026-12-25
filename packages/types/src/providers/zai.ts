@@ -159,6 +159,25 @@ export const internationalZAiModels = {
 		preferredIndex: 1,
 	},
 	// kilocode_change start
+	// Verified 2026-12-14: https://docs.z.ai/guides/llm/glm-5.4
+	"glm-5.4": {
+		maxTokens: 131_072,
+		contextWindow: 1_000_000,
+		supportsImages: true,
+		supportsPromptCache: true,
+		supportsNativeTools: true,
+		defaultToolProtocol: "native",
+		supportsReasoningEffort: ["low", "high", "max"],
+		reasoningEffort: "max",
+		requiredReasoningEffort: true,
+		preserveReasoning: true,
+		inputPrice: 1.4,
+		outputPrice: 4.4,
+		cacheWritesPrice: 0,
+		cacheReadsPrice: 0.26,
+		description:
+			"GLM-5.4 is Z.AI's multimodal flagship with a 1M-token context window, 128K max output, required reasoning, function calling, and context caching.",
+	},
 	"glm-5.3": {
 		maxTokens: 131_072,
 		contextWindow: 1_000_000,
@@ -379,6 +398,26 @@ export const mainlandZAiModels = {
 		preferredIndex: 1,
 	},
 	// kilocode_change start
+	// https://docs.bigmodel.cn/cn/guide/models/glm-5.4
+	// Mainland rates match GLM-5.3 (CNY 8/28/2); use the existing approximate USD conversion.
+	"glm-5.4": {
+		maxTokens: 131_072,
+		contextWindow: 1_000_000,
+		supportsImages: true,
+		supportsPromptCache: true,
+		supportsNativeTools: true,
+		defaultToolProtocol: "native",
+		supportsReasoningEffort: ["low", "high", "max"],
+		reasoningEffort: "max",
+		requiredReasoningEffort: true,
+		preserveReasoning: true,
+		inputPrice: 1.1,
+		outputPrice: 3.85,
+		cacheWritesPrice: 0,
+		cacheReadsPrice: 0.28,
+		description:
+			"GLM-5.4 is Z.AI's multimodal flagship with a 1M-token context window, 128K max output, required reasoning, function calling, and context caching.",
+	},
 	"glm-5.3": {
 		maxTokens: 131_072,
 		contextWindow: 1_000_000,

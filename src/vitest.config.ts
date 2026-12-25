@@ -10,6 +10,7 @@ export default defineConfig({
 		setupFiles: ["./vitest.setup.ts", "./services/autocomplete/continuedev/core/test/vitest.setup.ts"],
 		globalSetup: "./services/autocomplete/continuedev/core/test/vitest.global-setup.ts",
 		watch: false,
+		maxWorkers: 4, // kilocode_change: bound workers when workspace test suites run together
 		reporters,
 		silent,
 		testTimeout: 20_000,

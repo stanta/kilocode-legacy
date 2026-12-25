@@ -11,7 +11,7 @@
 		"install:all": "node scripts/bootstrap.mjs",
 		"lint": "turbo lint --log-order grouped --output-logs new-only",
 		"check-types": "turbo check-types --log-order grouped --output-logs new-only",
-		"test": "turbo test --log-order grouped --output-logs new-only",
+		"test": "turbo test --concurrency=2 --log-order grouped --output-logs new-only",
 		"format": "turbo format --log-order grouped --output-logs new-only",
 		"build": "pnpm vsix",
 		"bundle": "turbo bundle --log-order grouped --output-logs new-only",

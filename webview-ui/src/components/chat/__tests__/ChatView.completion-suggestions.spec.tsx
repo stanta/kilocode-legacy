@@ -2,7 +2,7 @@
 // pnpm --filter @roo-code/vscode-webview test src/components/chat/__tests__/ChatView.completion-suggestions.spec.tsx
 
 import React from "react"
-import { render, waitFor, act } from "@/utils/test-utils"
+import { render, screen, waitFor, act } from "@/utils/test-utils"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 
 import { SuggestionItem } from "@roo-code/types"
@@ -220,8 +220,9 @@ describe("ChatView - Completion Suggestion Click Handling", () => {
 			})
 		})
 
-		// Wait for ChatRow to be rendered
+		// Wait for the completion effect, not just ChatRow's first render.
 		await waitFor(() => {
+			expect(screen.getByRole("button", { name: "chat:startNewTask.title" })).toBeEnabled()
 			expect(capturedOnSuggestionClick).toBeDefined()
 		})
 
