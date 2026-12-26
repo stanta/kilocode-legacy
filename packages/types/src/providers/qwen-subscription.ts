@@ -29,5 +29,6 @@ export interface QwenSubscriptionStatus {
 	plan?: string
 	device?: { url: string; userCode: string; expiresAt: number }
 	models?: ModelRecord
+	catalogStale?: boolean
 	error?: string
 }
