@@ -551,12 +551,14 @@ const ApiOptions = ({
 
 	// Convert providers to SearchableSelect options
 	// kilocode_change start: no organizationAllowList
+	const qwenSubscriptionLabel = t("settings:qwenSubscription.providerLabel")
 	const providerOptions = useMemo(
 		() =>
-			PROVIDERS.map(({ value, label }) => {
-				return { value, label }
-			}),
-		[],
+			PROVIDERS.map(({ value, label }) => ({
+				value,
+				label: value === "qwen-subscription" ? qwenSubscriptionLabel : label,
+			})),
+		[qwenSubscriptionLabel],
 	)
 	// kilocode_change end
 

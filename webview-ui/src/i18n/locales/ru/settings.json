@@ -1,5 +1,6 @@
 {
 	"qwenSubscription": {
+		"providerLabel": "Qwen — подписка",
 		"idle": "Нет подключения к Qwen.",
 		"waiting": "Ожидание входа в Qwen.",
 		"checking": "Проверка аккаунта и подписки Qwen…",
