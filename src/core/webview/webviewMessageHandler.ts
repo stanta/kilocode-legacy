@@ -3340,6 +3340,19 @@ export const webviewMessageHandler = async (
 			}
 			break
 		}
+		// kilocode_change start
+		case "qwenSubscriptionSignIn":
+		case "qwenSubscriptionCancel":
+		case "qwenSubscriptionSignOut":
+		case "qwenSubscriptionCheck":
+		case "qwenSubscriptionOpenBrowser":
+		case "qwenSubscriptionCopyCode":
+		case "qwenSubscriptionOpenPlans": {
+			const { handleQwenSubscriptionMessage } = await import("./qwenSubscriptionHandler")
+			await handleQwenSubscriptionMessage(provider, message.type)
+			break
+		}
+		// kilocode_change end
 		case "openAiCodexSignIn": {
 			try {
 				const { openAiCodexOAuthManager } = await import("../../integrations/openai-codex/oauth")

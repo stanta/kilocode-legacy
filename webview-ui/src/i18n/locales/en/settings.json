@@ -1,4 +1,25 @@
 {
+	"qwenSubscription": {
+		"providerLabel": "Qwen - Subscription",
+		"idle": "Not connected to Qwen.",
+		"waiting": "Waiting for Qwen sign-in.",
+		"checking": "Checking Qwen account and subscription…",
+		"ready": "Qwen subscription ready.",
+		"purchase": "A Qwen Plus or Pro subscription is required.",
+		"error": "Could not check the Qwen account.",
+		"stale": "The model catalog is temporarily unavailable; showing previously loaded models.",
+		"confirm": "Confirm this code in your browser:",
+		"open": "Open Qwen",
+		"copy": "Copy code",
+		"signIn": "Sign in to Qwen",
+		"cancel": "Cancel",
+		"check": "Check subscription",
+		"signOut": "Sign out",
+		"plans": "Manage subscription",
+		"model": "Model",
+		"select": "Select an available model",
+		"unavailable": "{{model}} (unavailable)"
+	},
 	"back": "Back to tasks view",
 	"common": {
 		"save": "Save",
