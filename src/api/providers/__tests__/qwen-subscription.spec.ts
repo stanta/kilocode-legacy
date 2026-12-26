@@ -311,4 +311,66 @@ describe("Qwen subscription generation via OpenAI SDK", () => {
 		await expect(consume(new QwenSubscriptionHandler({ apiModelId: model }))).rejects.toThrow()
 		expect(fetchMock).toHaveBeenCalledTimes(1)
 	})
+
+	it("aborts an in-flight SSE body read after the first output without replaying the request", async () => {
+		const abort = new AbortController()
+		const reason = new DOMException("User cancelled the stream", "AbortError")
+		let bodyController: ReadableStreamDefaultController<Uint8Array> | undefined
+		let transportAborted = false
+		let deadline: ReturnType<typeof setTimeout> | undefined
+		let waitingForNextFrame!: () => void
+		const readingNextFrame = new Promise<void>((resolve) => {
+			waitingForNextFrame = resolve
+		})
+		fetchMock.mockImplementationOnce(async (_url, init: RequestInit) => {
+			const body = new ReadableStream<Uint8Array>(
+				{
+					start(controller) {
+						bodyController = controller
+						controller.enqueue(
+							new TextEncoder().encode('data: {"choices":[{"delta":{"content":"partial"}}]}\n\n'),
+						)
+						init.signal?.addEventListener(
+							"abort",
+							() => {
+								transportAborted = true
+								controller.error(new DOMException("Response body aborted", "AbortError"))
+							},
+							{ once: true },
+						)
+					},
+					pull() {
+						waitingForNextFrame()
+					},
+				},
+				{ highWaterMark: 0 },
+			)
+			return new Response(body, { headers: { "content-type": "text/event-stream" } })
+		})
+		const stream = new QwenSubscriptionHandler({ apiModelId: model }).createMessage("", [], {
+			taskId: "task",
+			signal: abort.signal,
+		})
+		const withinDeadline = new Promise<never>((_, reject) => {
+			deadline = setTimeout(() => reject(new Error("SSE abort test did not settle within 2 seconds")), 2000)
+		})
+		try {
+			expect(await Promise.race([stream.next(), withinDeadline])).toEqual({
+				done: false,
+				value: { type: "text", text: "partial" },
+			})
+			const pending = stream.next()
+			const outcome = expect(Promise.race([pending, withinDeadline])).rejects.toBe(reason)
+			await Promise.race([readingNextFrame, withinDeadline])
+			abort.abort(reason)
+			await outcome
+			expect(transportAborted).toBe(true)
+			await expect(stream.next()).resolves.toMatchObject({ done: true })
+			expect(fetchMock).toHaveBeenCalledTimes(1)
+		} finally {
+			clearTimeout(deadline)
+			bodyController?.error(new Error("SSE test cleanup"))
+			await stream.return(undefined)
+		}
+	})
 })

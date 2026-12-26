@@ -82,8 +82,10 @@ export async function handleQwenSubscriptionMessage(provider: ClineProvider, act
 					if (current !== generation) return
 					signingIn = false
 					device = undefined
+					const connected = await manager.isAuthenticated()
+					if (current !== generation) return
 					post({
-						connected: await manager.isAuthenticated(),
+						connected,
 						phase: "error",
 						error: describeQwenError(error),
 					})
