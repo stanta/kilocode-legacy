@@ -82,6 +82,7 @@ export const PROVIDERS = [
 	{ value: "openai", label: "OpenAI Compatible", proxy: true },
 	{ value: "openai-responses", label: "OpenAI Compatible (Responses)", proxy: true }, // kilocode_change
 	{ value: "qwen-code", label: "Qwen Code", proxy: false },
+	{ value: "qwen-subscription", label: "Qwen - Subscription", proxy: false }, // kilocode_change
 	{ value: "vertex", label: "GCP Vertex AI", proxy: false },
 	{ value: "bedrock", label: "Amazon Bedrock", proxy: false },
 	{ value: "glama", label: "Glama", proxy: false }, // kilocode_change

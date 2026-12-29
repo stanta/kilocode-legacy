@@ -826,6 +826,14 @@ export class AgentManagerProvider implements vscode.Disposable {
 			)
 		}
 
+		if (apiConfiguration?.apiProvider === "qwen-subscription") {
+			const message = "Qwen subscription is not supported in isolated Agent Manager processes yet. Use the Kilo Code sidebar."
+			this.outputChannel.appendLine(message)
+			void vscode.window.showErrorMessage(message)
+			onSetupFailed?.()
+			return false
+		}
+
 		// Fetch custom modes (including organization modes) to pass to the agent process
 		// This ensures the agent has access to all mode configurations without needing to fetch them
 		let customModes: ModeConfig[] | undefined

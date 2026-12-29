@@ -8,7 +8,7 @@ export function checkExistKey(config: ProviderSettings | undefined) {
 	// Special case for human-relay, fake-ai, claude-code, openai-codex, qwen-code, roo and kilocode providers which don't need any configuration.
 	if (
 		config.apiProvider &&
-		["human-relay", "fake-ai", "claude-code", "openai-codex", "qwen-code", "roo", "kilocode", "oca"].includes(
+		["human-relay", "fake-ai", "claude-code", "openai-codex", "qwen-subscription", "qwen-code", "roo", "kilocode", "oca"].includes(
 			// kilocode_change: add oca
 			config.apiProvider,
 		) // kilocode_change: add kilocode for anonymous access

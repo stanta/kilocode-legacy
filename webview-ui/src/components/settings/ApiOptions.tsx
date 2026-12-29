@@ -106,6 +106,7 @@ import {
 	OpenRouter,
 	ZenMux, // kilocode_change
 	QwenCode,
+	QwenSubscription, // kilocode_change
 	Requesty,
 	Roo,
 	SambaNova,
@@ -516,7 +517,17 @@ const ApiOptions = ({
 
 		// kilocode_change start
 		// Providers that don't have documentation pages yet
-		const excludedProviders = ["moonshot", "chutes", "cerebras", "litellm", "zai", "qwen-code", "minimax", "oca"]
+		const excludedProviders = [
+			"moonshot",
+			"chutes",
+			"cerebras",
+			"litellm",
+			"zai",
+			"qwen-code",
+			"qwen-subscription",
+			"minimax",
+			"oca",
+		]
 
 		// Skip documentation link when the provider is excluded because documentation is not available
 		if (excludedProviders.includes(selectedProvider)) {
@@ -540,12 +551,14 @@ const ApiOptions = ({
 
 	// Convert providers to SearchableSelect options
 	// kilocode_change start: no organizationAllowList
+	const qwenSubscriptionLabel = t("settings:qwenSubscription.providerLabel")
 	const providerOptions = useMemo(
 		() =>
-			PROVIDERS.map(({ value, label }) => {
-				return { value, label }
-			}),
-		[],
+			PROVIDERS.map(({ value, label }) => ({
+				value,
+				label: value === "qwen-subscription" ? qwenSubscriptionLabel : label,
+			})),
+		[qwenSubscriptionLabel],
 	)
 	// kilocode_change end
 
@@ -887,6 +900,14 @@ const ApiOptions = ({
 				/>
 			)}
 
+			{/* kilocode_change start */}
+			{selectedProvider === "qwen-subscription" && (
+				<QwenSubscription
+					apiConfiguration={apiConfiguration}
+					setApiConfigurationField={setApiConfigurationField}
+				/>
+			)}
+			{/* kilocode_change end */}
 			{selectedProvider === "qwen-code" && (
 				<QwenCode
 					apiConfiguration={apiConfiguration}

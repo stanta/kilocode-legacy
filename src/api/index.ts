@@ -44,6 +44,7 @@ import {
 	// kilocode_change end
 	ClaudeCodeHandler,
 	QwenCodeHandler,
+	QwenSubscriptionHandler, // kilocode_change
 	SambaNovaHandler,
 	IOIntelligenceHandler,
 	DoubaoHandler,
@@ -72,6 +73,8 @@ export interface SingleCompletionHandler {
 }
 
 export interface ApiHandlerCreateMessageMetadata {
+	/** Abort signal for providers supporting request cancellation. */
+	signal?: AbortSignal // kilocode_change
 	/**
 	 * Task ID used for tracking and provider-specific features:
 	 * - DeepInfra: Used as prompt_cache_key for caching
@@ -223,6 +226,8 @@ export function buildApiHandler(configuration: ProviderSettings): ApiHandler {
 			return new DeepSeekHandler(options)
 		case "doubao":
 			return new DoubaoHandler(options)
+		case "qwen-subscription": // kilocode_change
+			return new QwenSubscriptionHandler(options)
 		case "qwen-code":
 			return new QwenCodeHandler(options)
 		case "moonshot":

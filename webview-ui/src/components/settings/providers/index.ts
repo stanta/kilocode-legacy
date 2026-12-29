@@ -22,6 +22,7 @@ export { OpenAICompatible } from "./OpenAICompatible"
 export { OpenRouter } from "./OpenRouter"
 export { ZenMux } from "./ZenMux" // kilocode_change
 export { QwenCode } from "./QwenCode"
+export { QwenSubscription } from "./QwenSubscription" // kilocode_change
 export { Roo } from "./Roo"
 export { Requesty } from "./Requesty"
 export { SambaNova } from "./SambaNova"

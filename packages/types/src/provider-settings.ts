@@ -161,6 +161,7 @@ export const providerNames = [
 	"openai-native",
 	"openai-responses", // kilocode_change
 	"qwen-code",
+	"qwen-subscription", // kilocode_change
 	"roo",
 	// kilocode_change start
 	"kilocode",
@@ -666,6 +667,7 @@ export const providerSettingsSchemaDiscriminated = z.discriminatedUnion("apiProv
 	featherlessSchema.merge(z.object({ apiProvider: z.literal("featherless") })),
 	ioIntelligenceSchema.merge(z.object({ apiProvider: z.literal("io-intelligence") })),
 	qwenCodeSchema.merge(z.object({ apiProvider: z.literal("qwen-code") })),
+	apiModelIdProviderModelSchema.merge(z.object({ apiProvider: z.literal("qwen-subscription") })), // kilocode_change
 	rooSchema.merge(z.object({ apiProvider: z.literal("roo") })),
 	vercelAiGatewaySchema.merge(z.object({ apiProvider: z.literal("vercel-ai-gateway") })),
 	sapAiCoreSchema.merge(z.object({ apiProvider: z.literal("sap-ai-core") })), // kilocode_change
@@ -863,6 +865,7 @@ export const modelIdKeysByProvider: Record<TypicalProvider, ModelIdKey> = {
 	poe: "poeModelId", // kilocode_change
 	doubao: "apiModelId",
 	"qwen-code": "apiModelId",
+	"qwen-subscription": "apiModelId", // kilocode_change
 	unbound: "unboundModelId",
 	requesty: "requestyModelId",
 	xai: "apiModelId",
@@ -1013,6 +1016,7 @@ export const MODELS_BY_PROVIDER: Record<
 		models: Object.keys(openAiNativeModels),
 	},
 	"qwen-code": { id: "qwen-code", label: "Qwen Code", models: Object.keys(qwenCodeModels) },
+	"qwen-subscription": { id: "qwen-subscription", label: "Qwen - Subscription", models: [] }, // kilocode_change
 	roo: { id: "roo", label: "Roo Code Router", models: [] },
 	oca: { id: "oca", label: "Oracle Code Assist", models: [] }, // kilocode_change
 	sambanova: {

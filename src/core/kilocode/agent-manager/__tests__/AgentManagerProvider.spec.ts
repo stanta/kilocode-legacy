@@ -31,10 +31,13 @@ let AgentManagerProvider: typeof import("../AgentManagerProvider").AgentManagerP
 
 describe("AgentManagerProvider CLI spawning", () => {
 	let provider: InstanceType<typeof AgentManagerProvider>
+	const getSecret = vi.fn()
+	const getEffectiveApiConfiguration = vi.fn()
 	const mockContext = {
 		extensionUri: { fsPath: "/mock/extension/path" },
 		extensionPath: "",
 		extensionMode: 1 /* Development */,
+		secrets: { get: getSecret },
 	} as any
 	const mockOutputChannel = { appendLine: vi.fn() } as any
 	let mockWindow: {
@@ -47,10 +50,13 @@ describe("AgentManagerProvider CLI spawning", () => {
 
 	beforeEach(async () => {
 		vi.resetModules()
+		getSecret.mockReset()
+		getEffectiveApiConfiguration.mockReset().mockResolvedValue({ apiProvider: "kilocode" })
 
 		const mockWorkspaceFolder = { uri: { fsPath: "/tmp/workspace" } }
 		const mockProvider = {
 			getState: vi.fn().mockResolvedValue({ apiConfiguration: { apiProvider: "kilocode" } }),
+			getEffectiveApiConfiguration,
 		}
 
 		mockWindow = {
@@ -157,6 +163,28 @@ describe("AgentManagerProvider CLI spawning", () => {
 		expect(entryPath).toBeDefined()
 		// Options should include IPC stdio configuration
 		expect(options?.stdio).toContain("ipc")
+	})
+
+	it("rejects the effective Qwen subscription profile before reading secrets or starting a fallback process", async () => {
+		getEffectiveApiConfiguration.mockResolvedValue({
+			apiProvider: "qwen-subscription",
+			apiModelId: "qwen3.8-flash",
+		})
+		getSecret.mockResolvedValue("synthetic-agent-secret")
+		const postMessage = vi.fn()
+		;(provider as any).panel = { webview: { postMessage }, dispose: vi.fn() }
+
+		await (provider as any).handleStartSession({ type: "agentManager.startSession", prompt: "local test" })
+
+		expect(mockWindow.showErrorMessage).toHaveBeenCalledExactlyOnceWith(
+			"Qwen subscription is not supported in isolated Agent Manager processes yet. Use the Kilo Code sidebar.",
+		)
+		expect(postMessage).toHaveBeenCalledWith({ type: "agentManager.startSessionFailed" })
+		const { fork, spawn } = await import("node:child_process")
+		expect(fork).not.toHaveBeenCalled()
+		expect(spawn).not.toHaveBeenCalled()
+		expect(getSecret).not.toHaveBeenCalled()
+		expect(provider.getRunningSessionCount()).toBe(0)
 	})
 
 	it("creates pending session and waits for session_created event", async () => {

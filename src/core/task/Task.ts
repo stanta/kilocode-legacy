@@ -5234,7 +5234,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		const stream = this.api.createMessage(
 			systemPrompt,
 			cleanConversationHistory as unknown as Anthropic.Messages.MessageParam[],
-			metadata,
+			this.apiConfiguration.apiProvider === "qwen-subscription" ? { ...metadata, signal: abortSignal } : metadata, // kilocode_change
 		)
 		const iterator = stream[Symbol.asyncIterator]()
 

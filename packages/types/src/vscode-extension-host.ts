@@ -21,6 +21,7 @@ import type { GitCommit } from "./git.js"
 import type { McpServer } from "./mcp.js"
 import type { ModelRecord, RouterModels, ModelInfo } from "./model.js"
 import type { CommitRange } from "./kilocode/kilocode.js"
+import type { QwenSubscriptionStatus } from "./providers/qwen-subscription.js" // kilocode_change
 import type { OpenAiCodexRateLimitInfo } from "./providers/openai-codex-rate-limits.js"
 
 // kilocode_change start: Type definitions for Kilo Code-specific features
@@ -269,6 +270,8 @@ export interface ExtensionMessage {
 		| "skillsData"
 		| "askReviewScope" // kilocode_change: Review mode scope selection
 		| "openAiCodexRateLimits"
+		| "qwenSubscriptionStatus" // kilocode_change
+	qwenSubscriptionStatus?: QwenSubscriptionStatus // kilocode_change
 	text?: string
 	// kilocode_change start
 	completionRequestId?: string // Correlation ID from request
@@ -669,6 +672,7 @@ export type ExtensionState = Pick<
 	showDiffStats?: boolean // kilocode_change: Show diff stats in task header
 	claudeCodeIsAuthenticated?: boolean
 	openAiCodexIsAuthenticated?: boolean
+	qwenSubscriptionStatus?: QwenSubscriptionStatus // kilocode_change
 	debug?: boolean
 	speechToTextStatus?: { available: boolean; reason?: "openaiKeyMissing" | "ffmpegNotInstalled" } // kilocode_change: Speech-to-text availability status with failure reason
 	appendSystemPrompt?: string // kilocode_change: Custom text to append to system prompt (CLI only)
@@ -866,6 +870,13 @@ export interface WebviewMessage {
 		| "rooCloudManualUrl"
 		| "claudeCodeSignIn"
 		| "claudeCodeSignOut"
+		| "qwenSubscriptionSignIn" // kilocode_change
+		| "qwenSubscriptionCancel"
+		| "qwenSubscriptionSignOut"
+		| "qwenSubscriptionCheck"
+		| "qwenSubscriptionOpenBrowser"
+		| "qwenSubscriptionCopyCode"
+		| "qwenSubscriptionOpenPlans"
 		| "openAiCodexSignIn"
 		| "openAiCodexSignOut"
 		| "switchOrganization"

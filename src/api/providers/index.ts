@@ -28,6 +28,7 @@ export { OpenRouterHandler } from "./openrouter"
 export { PoeHandler } from "./poe" // kilocode_change
 export { ZenMuxHandler } from "./zenmux" // kilocode_change
 export { QwenCodeHandler } from "./qwen-code"
+export { QwenSubscriptionHandler } from "./qwen-subscription" // kilocode_change
 export { RequestyHandler } from "./requesty"
 export { SambaNovaHandler } from "./sambanova"
 export { UnboundHandler } from "./unbound"

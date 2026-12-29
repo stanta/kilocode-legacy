@@ -35,6 +35,7 @@
 - [Openrouter](openrouter.md)
 - [Ovhcloud](ovhcloud.md)
 - [Poe](poe.md)
+- [Qwen subscription (experimental)](qwen-subscription.md)
 - [Requesty](requesty.md)
 - [Sambanova](sambanova.md)
 - [Sap Ai Core](sap-ai-core.md)
