@@ -1,6 +1,7 @@
 // kilocode_change - new file
 import * as vscode from "vscode"
 import * as path from "path"
+import os from "os"
 import { promises as fs } from "fs"
 import z from "zod"
 
@@ -155,4 +156,42 @@ export async function getWorkspaceProjectId(gitRepositoryUrl?: string): Promise<
 
 	const workspaceRoot = workspaceFolders[0].uri.fsPath
 	return await getProjectId(workspaceRoot, gitRepositoryUrl)
+}
+
+// Read separately from project metadata: a malformed role must not discard
+// unrelated project settings, and a corrupt primary file must not select an alias.
+export type RoleDefaultsFile =
+	| { status: "missing" }
+	| { status: "valid"; block: unknown; path: string }
+	| { status: "invalid"; path: string }
+
+export async function readRoleDefaultsFile(paths: string[]): Promise<RoleDefaultsFile> {
+	for (const file of paths) {
+		let content: string
+		try {
+			content = await fs.readFile(file, "utf8")
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code === "ENOENT") continue
+			return { status: "invalid", path: file }
+		}
+		try {
+			const root: unknown = JSON.parse(content)
+			if (!root || typeof root !== "object" || Array.isArray(root)) {
+				return { status: "invalid", path: file }
+			}
+			const block = (root as Record<string, unknown>)["default-providers-models"]
+			return { status: "valid", block, path: file }
+		} catch {
+			return { status: "invalid", path: file }
+		}
+	}
+	return { status: "missing" }
+}
+
+export async function readRoleDefaultsFiles(workspaceRoot?: string) {
+	const [global, project] = await Promise.all([
+		readRoleDefaultsFile([path.join(os.homedir(), KILO_CONFIG_DIR, CONFIG_FILE_NAME)]),
+		readRoleDefaultsFile(workspaceRoot ? getKilocodeConfigFilePaths(workspaceRoot) : []),
+	])
+	return { global, project }
 }

@@ -808,11 +808,14 @@ export const withModelId = (settings: ProviderSettings, modelId: string): ModelI
 		}
 	}
 
-	const modelIdKey = isTypicalProvider(provider)
-		? modelIdKeysByProvider[provider]
-		: isCustomProvider(provider) || isFauxProvider(provider)
-			? "apiModelId"
-			: undefined
+	const modelIdKey =
+		provider === "openai" || provider === "openai-responses"
+			? "openAiModelId"
+			: isTypicalProvider(provider)
+				? modelIdKeysByProvider[provider]
+				: isFauxProvider(provider)
+					? "apiModelId"
+					: undefined
 
 	if (!modelIdKey) {
 		return { ok: false, error: `Provider '${provider}' does not support model overrides` }
@@ -820,7 +823,7 @@ export const withModelId = (settings: ProviderSettings, modelId: string): ModelI
 
 	const overridden = { ...settings } as ProviderSettings
 	for (const key of modelIdKeys) {
-		if (key !== modelIdKey) {
+		if (key !== modelIdKey && !(provider === "lmstudio" && key === "lmStudioDraftModelId")) {
 			delete overridden[key]
 		}
 	}

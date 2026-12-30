@@ -24,6 +24,7 @@ export * from "./mode.js"
 export * from "./model.js"
 export * from "./profile-type.js" // kilocode_change
 export * from "./provider-settings.js"
+export * from "./role-provider-defaults.js" // kilocode_change
 export * from "./task.js"
 export * from "./task-execution-state.js" // kilocode_change
 export * from "./todo.js"
