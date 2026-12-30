@@ -2,11 +2,20 @@ import { z } from "zod"
 
 import { providerSettingsSchema } from "./provider-settings.js"
 import { toolProtocolSchema } from "./tool.js"
+import { executionContextSchema } from "./role-provider-defaults.js" // kilocode_change
+import { modeConfigSchema } from "./mode.js" // kilocode_change
 
 // kilocode_change start: versioned per-session runtime configuration
 export const sessionRuntimeModeBindingSchema = z.object({
 	mode: z.string(),
 	apiConfigName: z.string().optional(),
+	// kilocode_change start: role defaults snapshots
+	profileId: z.string().optional(),
+	assignmentSource: z.string().optional(),
+	diagnostic: z.string().optional(),
+	blocked: z.boolean().optional(),
+	credentialKeys: z.array(z.string()).optional(),
+	// kilocode_change end
 	apiConfiguration: providerSettingsSchema,
 	condensingApiConfigId: z.string().optional(),
 	customCondensingPrompt: z.string().optional(),
@@ -28,7 +37,10 @@ export const sessionRuntimeModeBindingSchema = z.object({
 })
 
 export const sessionRuntimeConfigSchema = z.object({
-	version: z.literal(1),
+	version: z.union([z.literal(1), z.literal(2)]), // kilocode_change
+	executionContext: executionContextSchema.optional(), // kilocode_change
+	baseBinding: sessionRuntimeModeBindingSchema.optional(), // kilocode_change
+	customModes: z.array(modeConfigSchema).optional(), // kilocode_change
 	sessionId: z.string().optional(),
 	taskId: z.string().optional(),
 	currentMode: z.string().optional(),
@@ -53,6 +65,7 @@ export const sessionRuntimeConfigSchema = z.object({
 
 export type SessionRuntimeModeBinding = z.infer<typeof sessionRuntimeModeBindingSchema>
 export type SessionRuntimeConfig = z.infer<typeof sessionRuntimeConfigSchema>
+export type RoleBindingMetadata = Pick<SessionRuntimeModeBinding, "profileId" | "assignmentSource" | "diagnostic" | "blocked" | "credentialKeys"> // kilocode_change
 // kilocode_change end
 
 /**

@@ -1,4 +1,4 @@
-import type { ProviderSettings, OrganizationAllowList } from "@roo-code/types"
+import { isTypicalProvider, modelIdKeysByProvider, type ProviderSettings, type OrganizationAllowList } from "@roo-code/types"
 
 export class ProfileValidator {
 	public static isProfileAllowed(profile: ProviderSettings, allowList: OrganizationAllowList): boolean {
@@ -53,61 +53,13 @@ export class ProfileValidator {
 		return providerAllowList.models?.includes(modelId) ?? false
 	}
 
+	// kilocode_change start: use the same provider-specific keys as model selection.
 	private static getModelIdFromProfile(profile: ProviderSettings): string | undefined {
-		switch (profile.apiProvider) {
-			case "openai":
-			case "openai-responses": // kilocode_change
-				return profile.openAiModelId
-			case "anthropic":
-			case "openai-native":
-			case "bedrock":
-			case "vertex":
-			case "gemini":
-			case "mistral":
-			case "deepseek":
-			case "xai":
-			case "zai":
-			case "minimax": // kilocode_change
-			case "groq":
-			case "sambanova":
-			case "chutes":
-			case "fireworks":
-			case "synthetic": // kilocode_change
-			case "featherless":
-				return profile.apiModelId
-			case "litellm":
-				return profile.litellmModelId
-			case "unbound":
-				return profile.unboundModelId
-			case "lmstudio":
-				return profile.lmStudioModelId
-			case "vscode-lm":
-				// We probably need something more flexible for this one, if we need to really support it here.
-				return profile.vsCodeLmModelSelector?.id
-			case "openrouter":
-				return profile.openRouterModelId
-			// kilocode_change start
-			case "glama":
-				return profile.glamaModelId
-			// kilocode_change end
-			case "ollama":
-				return profile.ollamaModelId
-			case "requesty":
-				return profile.requestyModelId
-			case "io-intelligence":
-				return profile.ioIntelligenceModelId
-			case "deepinfra":
-				return profile.deepInfraModelId
-			// kilocode_change start
-			case "ovhcloud":
-				return profile.ovhCloudAiEndpointsModelId
-			case "inception":
-				return profile.inceptionLabsModelId
-			// kilocode_change end
-			case "human-relay":
-			case "fake-ai":
-			default:
-				return undefined
-		}
+		const provider = profile.apiProvider
+		if (provider === "openai" || provider === "openai-responses") return profile.openAiModelId
+		if (provider === "vscode-lm") return profile.vsCodeLmModelSelector?.id
+		if (isTypicalProvider(provider)) return profile[modelIdKeysByProvider[provider]]
+		return undefined
 	}
+	// kilocode_change end
 }

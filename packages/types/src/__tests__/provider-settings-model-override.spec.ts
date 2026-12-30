@@ -33,10 +33,10 @@ describe("withModelId", () => {
 		})
 	})
 
-	it("uses apiModelId for custom and faux providers", () => {
-		for (const apiProvider of ["openai", "fake-ai"] as const) {
+	it("uses the provider-specific model field for custom and faux providers", () => {
+		for (const apiProvider of ["openai", "openai-responses", "fake-ai"] as const) {
 			const result = withModelId({ apiProvider }, "selected-model")
-			expect(result).toMatchObject({ ok: true, modelIdKey: "apiModelId" })
+			expect(result).toMatchObject({ ok: true, modelIdKey: apiProvider === "fake-ai" ? "apiModelId" : "openAiModelId" })
 		}
 	})
 

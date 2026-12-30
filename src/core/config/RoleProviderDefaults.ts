@@ -1,6 +1,9 @@
 // kilocode_change - new file
 import {
 	roleProviderAssignmentSchema,
+	MODELS_BY_PROVIDER,
+	isDynamicProvider,
+	isLocalProvider,
 	withModelId,
 	type ExecutionContext,
 	type ProviderSettings,
@@ -96,6 +99,16 @@ export async function resolveRoleAssignment(
 		if (settings.apiProvider !== assignment.provider || settings.profileType === "autocomplete") {
 			return invalid("Profile provider or type does not match assignment")
 		}
+		const supported = MODELS_BY_PROVIDER[assignment.provider as keyof typeof MODELS_BY_PROVIDER]?.models
+		if (supported?.length && !isDynamicProvider(assignment.provider) && !isLocalProvider(assignment.provider) &&
+			assignment.provider !== "vscode-lm" && !supported.includes(assignment.model)) {
+			return invalid("Model is not supported by this provider")
+		}
+		if (assignment.provider === "vscode-lm") {
+			if (settings.vsCodeLmModelSelector?.id !== assignment.model) return invalid("VS Code LM requires an exact saved model selector")
+			return { status: "resolved", source, profileId: id ?? candidate.id, profileName: name, settings: { ...structuredClone(settings), ...assignment.model_config } }
+		}
+		if (assignment.provider === "virtual-quota-fallback") return invalid("Virtual quota profiles cannot guarantee a single model")
 		const override = withModelId(structuredClone(settings), assignment.model)
 		if (!override.ok) return invalid("Provider does not support requested model override")
 		return {

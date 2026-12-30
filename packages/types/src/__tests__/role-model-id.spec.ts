@@ -10,6 +10,9 @@ describe("role model ID overrides", () => {
 			if (result.ok) expect(getModelId(result.settings)).toBe("requested")
 		})
 	}
+	it("writes the field consumed by OpenAI Native", () => {
+		expect(withModelId({ apiProvider: "openai-native" }, "requested")).toMatchObject({ ok: true, settings: { apiModelId: "requested" } })
+	})
 	it("retains the independent LM Studio draft model", () => {
 		const result = withModelId({ apiProvider: "lmstudio", lmStudioDraftModelId: "draft" }, "main")
 		expect(result).toMatchObject({ ok: true, settings: { lmStudioModelId: "main", lmStudioDraftModelId: "draft" } })
