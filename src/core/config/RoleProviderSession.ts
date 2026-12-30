@@ -201,6 +201,18 @@ function redactBinding(input: SessionRuntimeModeBinding): SessionRuntimeModeBind
 	const result = structuredClone(input)
 	const credentials = new Set(result.credentialKeys ?? [])
 	for (const [key, value] of Object.entries(result.apiConfiguration)) {
+		// URLs may embed credentials as userinfo or query parameters. Do not persist such endpoints.
+		if (typeof value === "string" && /(?:url|endpoint)$/i.test(key)) {
+			try {
+				const url = new URL(value)
+				if (url.username || url.password || url.search || url.hash) {
+					delete (result.apiConfiguration as Record<string, unknown>)[key]
+					result.blocked = true
+					result.diagnostic = "Saved endpoint contains private connection parameters; select a profile again"
+					continue
+				}
+			} catch { /* Non-URL endpoint values are validated by the provider. */ }
+		}
 		if (isCredential(key)) {
 			if (hasSecretValue(value)) credentials.add(key)
 			delete (result.apiConfiguration as Record<string, unknown>)[key]
@@ -232,7 +244,7 @@ export async function hydrateRoleBinding(input: SessionRuntimeModeBinding, profi
 		const current = profile as Record<string, unknown>
 		// Do not send newly loaded credentials to a different endpoint.
 		for (const key of new Set([...Object.keys(saved), ...Object.keys(current)])) {
-			if (/(?:baseUrl|endpoint|organizationId)$/i.test(key) && saved[key] !== current[key]) {
+			if (/(?:url|endpoint|organizationId)$/i.test(key) && saved[key] !== current[key]) {
 				throw new Error("Profile endpoint or organization changed")
 			}
 		}

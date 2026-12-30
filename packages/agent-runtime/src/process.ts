@@ -238,6 +238,13 @@ async function main(): Promise<void> {
 		process.exit(1)
 	}
 
+	// The startup envelope contains credentials. Never inherit it into tool subprocesses.
+	delete process.env.AGENT_CONFIG
+	process.env.KILO_EXECUTION_CONTEXT = "agents"
+	if (!config.resumeData && config.roleProviderSession !== undefined) {
+		process.env.KILO_AGENT_ROLE_SNAPSHOT = JSON.stringify(config.roleProviderSession)
+	}
+
 	// Validate required fields
 	if (!config.workspace) {
 		sendToParent({
@@ -322,6 +329,10 @@ async function main(): Promise<void> {
 				logs.info("Configuration injected", "AgentProcess")
 			} catch (error) {
 				logs.error("Failed to inject configuration", "AgentProcess", { error })
+				if (config.roleProviderSession) {
+					sendToParent({ type: "error", error: { message: "Failed to inject role profile credentials" } })
+					return
+				}
 			}
 
 			// If this is a resume, load the task (but don't send askResponse yet)

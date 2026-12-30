@@ -114,10 +114,11 @@ export const ModelSelector = ({
 		const target = saved || first
 
 		if (!target || !currentApiConfigName) return
-		if (selectedModelId === target || !providerModels[target]) return
+		if ((selectedModelId && providerModels[selectedModelId]) || !providerModels[target]) return
 
 		vscode.postMessage({
 			type: "upsertApiConfiguration",
+			bool: true, // Session-local when role defaults are enabled.
 			text: currentApiConfigName,
 			apiConfiguration: {
 				...apiConfiguration,
@@ -154,6 +155,7 @@ export const ModelSelector = ({
 		}
 		vscode.postMessage({
 			type: "upsertApiConfiguration",
+			bool: true, // Session-local when role defaults are enabled.
 			text: currentApiConfigName,
 			apiConfiguration: {
 				...apiConfiguration,
@@ -171,6 +173,7 @@ export const ModelSelector = ({
 		}
 		vscode.postMessage({
 			type: "upsertApiConfiguration",
+			bool: true, // Session-local when role defaults are enabled.
 			text: currentApiConfigName,
 			apiConfiguration: {
 				...apiConfiguration,

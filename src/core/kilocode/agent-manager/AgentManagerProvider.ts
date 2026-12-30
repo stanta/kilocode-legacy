@@ -28,7 +28,8 @@ import { getRemoteUrl } from "../../../services/code-index/managed/git-utils"
 import { normalizeGitUrl } from "./normalizeGitUrl"
 import type { ClineMessage } from "@roo-code/types"
 import { getModelId, withModelId, type ModeConfig, type ProviderSettings, type SessionRuntimeConfig } from "@roo-code/types"
-import { persistedRoleSession, hydrateRoleSession } from "../../config/RoleProviderSession"
+import { persistedRoleSession, hydrateRoleSession, hasRoleDefaults } from "../../config/RoleProviderSession"
+import { readRoleDefaultsFiles } from "../../../utils/kilo-config-file"
 import { DEFAULT_MODE_SLUG, DEFAULT_MODES } from "@roo-code/types"
 import {
 	captureAgentManagerOpened,
@@ -205,7 +206,7 @@ export class AgentManagerProvider implements vscode.Disposable {
 				}
 			},
 			onSessionRenamed: (oldId, newId) => {
-				const snapshot = this.context.globalState.get<SessionRuntimeConfig>(`agentRoleSnapshot:${oldId}`)
+				const snapshot = this.context.globalState?.get<SessionRuntimeConfig>(`agentRoleSnapshot:${oldId}`)
 				if (snapshot) void this.context.globalState.update(`agentRoleSnapshot:${newId}`, snapshot)
 				this.handleSessionRenamed(oldId, newId)
 			},
@@ -841,15 +842,17 @@ export class AgentManagerProvider implements vscode.Disposable {
 
 		let roleSession: SessionRuntimeConfig | undefined
 		try {
-			const base = this.provider.getRuntimeProviderProfile()
 			if (options.sessionId) {
-				const saved = options.sessionData?.metadata.sessionRuntimeConfig ?? this.context.globalState.get<SessionRuntimeConfig>(`agentRoleSnapshot:${options.sessionId}`)
+				const saved = options.sessionData?.metadata.sessionRuntimeConfig ?? this.context.globalState?.get<SessionRuntimeConfig>(`agentRoleSnapshot:${options.sessionId}`)
 				if (saved?.version === 2) {
 					if (!options.sessionData) throw new Error("Saved role configuration requires the original session history")
 					roleSession = await hydrateRoleSession(saved, this.provider.providerSettingsManager)
 					options.sessionData.metadata.sessionRuntimeConfig = persistedRoleSession(roleSession)
 				}
 			} else {
+				const roleFiles = await readRoleDefaultsFiles(workspace)
+				if (hasRoleDefaults(roleFiles)) {
+				const base = this.provider.getRuntimeProviderProfile()
 				let explicitStart: { name: string; settings: ProviderSettings; id?: string } | undefined
 				if (options.model && apiConfiguration) {
 					const override = withModelId(apiConfiguration, options.model)
@@ -857,7 +860,8 @@ export class AgentManagerProvider implements vscode.Disposable {
 					const profile = (await this.provider.providerSettingsManager.listConfig()).find((p) => p.name === base.currentApiConfigName && p.apiProvider === apiConfiguration?.apiProvider)
 					explicitStart = { name: base.currentApiConfigName, settings: override.settings, id: profile?.id }
 				}
-				roleSession = await this.provider.prepareRoleSessionForTask(workspace, options.mode || "code", "agents", base, explicitStart)
+				roleSession = await this.provider.prepareRoleSessionForTask(workspace, options.mode || "code", "agents", base, explicitStart, roleFiles)
+				}
 			}
 			if (roleSession) {
 				const active = roleSession.modeBindings?.[roleSession.currentMode ?? ""]

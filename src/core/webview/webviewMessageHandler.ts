@@ -2386,6 +2386,15 @@ export const webviewMessageHandler = async (
 			}
 			break
 		case "upsertApiConfiguration":
+			// Chat model selectors mark role-local edits; settings/profile editors retain their existing save behavior.
+			if (message.bool && message.text && message.apiConfiguration) {
+				try {
+					if (await provider.updateSessionModelConfiguration(message.text, message.apiConfiguration)) break
+				} catch (error) {
+					vscode.window.showErrorMessage(error instanceof Error ? error.message : "Unable to update session model")
+					break
+				}
+			}
 			// kilocode_change start: check for kilocodeToken change to remove organizationId and fetch organization modes
 			if (message.text && message.apiConfiguration) {
 				let configToSave = message.apiConfiguration

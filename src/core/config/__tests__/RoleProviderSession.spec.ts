@@ -57,6 +57,24 @@ describe("role session snapshot", () => {
 		expect(config?.modeBindings?.code).toMatchObject({ blocked: false, provider: "kilocode", modelId: "confirmed-free" })
 	})
 
+	it("keeps the selected role model and parameters independent of subsequent file edits", async () => {
+		const roles = { code: { provider: "openrouter", model: "original" }, architect: { provider: "openrouter", model: "architect" } }
+		const files = { global: missing, project: file({ dialogs: { roles } }) }
+		const old = await prepareRoleSession({ ...common, files, freeModel: async () => undefined })
+		roles.architect.model = "new-model"
+		const next = await prepareRoleSession({ ...common, files, freeModel: async () => undefined })
+		expect(old?.modeBindings?.architect.modelId).toBe("architect")
+		expect(next?.modeBindings?.architect.modelId).toBe("new-model")
+	})
+
+	it("keeps private URL parameters out of persisted snapshots", async () => {
+		const config = await prepareRoleSession({ ...common, profiles: { ...profiles, resolveProfile: async () => ({ ...profile, openRouterBaseUrl: "https://example.test?token=private-value" }) }, files: { global: missing, project: file({ dialogs: { roles: { code: { provider: "openrouter", model: "model" } } } }) }, freeModel: async () => undefined })
+		if (!config) throw new Error("Missing session")
+		const saved = persistedRoleSession(config)
+		expect(JSON.stringify(saved)).not.toContain("private-value")
+		expect(saved.modeBindings?.code.blocked).toBe(true)
+	})
+
 	it("keeps the existing path when no role defaults are present", async () => {
 		expect(await prepareRoleSession({ ...common, files: { global: missing, project: missing }, freeModel: async () => undefined })).toBeUndefined()
 	})

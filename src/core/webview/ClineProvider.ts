@@ -35,6 +35,7 @@ import {
 	type ExecutionContext, // kilocode_change
 	type SessionRuntimeConfig, // kilocode_change
 	sessionRuntimeConfigSchema,
+	roleModelConfigSchema,
 	type RoleBindingMetadata, // kilocode_change
 	type TokenUsage,
 	type ToolUsage,
@@ -467,14 +468,22 @@ export class ClineProvider
 			}
 		}
 
+ 		let version2 = false
 		try {
 			if (!taskId) {
 				return { ...this.getRuntimeProviderProfile().apiConfiguration }
 			}
 			const { historyItem } = await this.getTaskWithId(taskId, false)
 			const runtime = historyItem?.sessionRuntimeConfig
+			version2 = runtime?.version === 2
 			const currentMode = runtime?.currentMode ?? historyItem?.mode
 			const binding = currentMode ? runtime?.modeBindings?.[currentMode] : undefined
+			if (version2) {
+				if (!binding) throw new Error("Missing saved role binding")
+				const hydrated = await hydrateRoleBinding(binding, this.providerSettingsManager)
+				if (hydrated.blocked) throw new Error(hydrated.diagnostic ?? "Saved role is blocked")
+				return { ...hydrated.apiConfiguration }
+			}
 			if (binding?.apiConfiguration) {
 				return { ...binding.apiConfiguration }
 			}
@@ -509,7 +518,8 @@ export class ClineProvider
 					}
 				}
 			}
-		} catch {
+		} catch (error) {
+			if (version2) throw error
 			// Fall through to this provider/window runtime default.
 		}
 
@@ -1825,7 +1835,6 @@ export class ClineProvider
 			if (!getModeBySlug(newMode, state.customModes)) throw new Error(`Unknown role: ${newMode}`)
 			existingBinding ??= taskSessionRuntimeConfig.baseBinding
 			if (!existingBinding) throw new Error("Missing session role binding")
-			if (existingBinding.profileId) existingBinding = await hydrateRoleBinding(existingBinding, this.providerSettingsManager)
 			if (!existingBinding.blocked && !ProfileValidator.isProfileAllowed(existingBinding.apiConfiguration, state.organizationAllowList)) {
 				existingBinding = { ...existingBinding, blocked: true, diagnostic: "Role model is not allowed by the organization" }
 			}
@@ -1985,6 +1994,27 @@ export class ClineProvider
 
 	public hasProviderProfileEntry(name: string): boolean {
 		return !!this.getProviderProfileEntry(name)
+	}
+
+	/** Chat controls may update the active role without saving the shared profile. */
+	public async updateSessionModelConfiguration(name: string, requested: ProviderSettings): Promise<boolean> {
+		const task = this.getCurrentTask()
+		const session = task ? this.getTaskSessionRuntimeConfig(task) : undefined
+		if (!task || session?.version !== 2) return false
+		const active = task.getCurrentSessionModeBinding()
+		if (!active || active.apiConfigName !== name || requested.apiProvider !== active.provider) throw new Error("The active role or profile has changed")
+		const model = getModelId(requested)
+		if (!model) throw new Error("Missing requested model")
+		const override = withModelId(active.apiConfiguration, model)
+		if (!override.ok) throw new Error(override.error)
+		const fields = Object.fromEntries(Object.keys(roleModelConfigSchema.shape).filter((key) => Object.prototype.hasOwnProperty.call(requested, key)).map((key) => [key, requested[key as keyof ProviderSettings]]))
+		const modelConfig = roleModelConfigSchema.parse(fields)
+		const next = { ...override.settings, ...modelConfig, toolProtocol: session.toolProtocol ?? override.settings.toolProtocol }
+		const { organizationAllowList } = await this.getState()
+		if (this.getCurrentTask() !== task || task.getCurrentSessionModeBinding()?.mode !== active.mode) throw new Error("The active role has changed")
+		if (!ProfileValidator.isProfileAllowed(next, organizationAllowList)) throw new OrganizationAllowListViolationError(t("common:errors.violated_organization_allowlist"))
+		await this.applyRuntimeProviderProfile(name, next, { profileId: active.profileId, persistTaskHistory: true })
+		return true
 	}
 
 	async upsertProviderProfile(
@@ -3675,12 +3705,13 @@ export class ClineProvider
 	private agentStartupSnapshotConsumed = false
 
 	private async consumeAgentStartupSnapshot(): Promise<SessionRuntimeConfig | null | undefined> {
-		if (this.agentStartupSnapshotConsumed || !process.env.AGENT_CONFIG) return undefined
+		if (this.agentStartupSnapshotConsumed || process.env.KILO_AGENT_ROLE_SNAPSHOT === undefined) return undefined
 		this.agentStartupSnapshotConsumed = true
-		const config = JSON.parse(process.env.AGENT_CONFIG) as { roleProviderSession?: unknown }
-		if (config.roleProviderSession === null) return null
-		if (config.roleProviderSession === undefined) return undefined
-		const parsed = sessionRuntimeConfigSchema.parse(config.roleProviderSession)
+		const raw = process.env.KILO_AGENT_ROLE_SNAPSHOT
+		delete process.env.KILO_AGENT_ROLE_SNAPSHOT
+		const snapshot: unknown = JSON.parse(raw)
+		if (snapshot === null) return null
+		const parsed = sessionRuntimeConfigSchema.parse(snapshot)
 		if (parsed.version !== 2 || parsed.executionContext !== "agents") throw new Error("Invalid agent role snapshot")
 		return hydrateRoleSession(parsed, this.providerSettingsManager)
 	}

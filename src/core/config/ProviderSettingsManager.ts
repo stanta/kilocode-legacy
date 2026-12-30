@@ -786,7 +786,7 @@ export class ProviderSettingsManager {
 		const selected = new Set(ids)
 		const apiConfigs = Object.fromEntries(Object.entries(profiles.apiConfigs).filter(([, profile]) => !!profile.id && selected.has(profile.id)))
 		if (!Object.keys(apiConfigs).length) return {}
-		const currentApiConfigName = activeName && Object.hasOwn(apiConfigs, activeName) ? activeName : Object.keys(apiConfigs)[0]
+		const currentApiConfigName = activeName && Object.prototype.hasOwnProperty.call(apiConfigs, activeName) ? activeName : Object.keys(apiConfigs)[0]
 		return { [this.secretsKey]: JSON.stringify({ ...profiles, apiConfigs, currentApiConfigName, modeApiConfigs: {}, cloudProfileIds: [] }) }
 	}
 
