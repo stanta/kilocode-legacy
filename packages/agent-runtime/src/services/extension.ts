@@ -3,7 +3,7 @@ import { createExtensionHost, ExtensionHost, ExtensionAPI, type ExtensionHostOpt
 import { createMessageBridge, MessageBridge } from "../communication/ipc.js"
 import { logs } from "../utils/logger.js"
 import { resolveExtensionPaths } from "../utils/extension-paths.js"
-import type { ExtensionMessage, WebviewMessage, ExtensionState, ModeConfig, IdentityInfo } from "../types/index.js"
+import type { ExtensionMessage, WebviewMessage, ExtensionState, ModeConfig, IdentityInfo, SessionRuntimeConfig } from "../types/index.js"
 
 /**
  * Configuration options for ExtensionService
@@ -259,7 +259,7 @@ export class ExtensionService extends EventEmitter {
 		sessionId: string
 		uiMessages: unknown[]
 		apiConversationHistory: unknown[]
-		metadata: { sessionId: string; title: string; createdAt: string; mode: string | null; model: string | null } // kilocode_change
+		metadata: { sessionId: string; title: string; createdAt: string; mode: string | null; model: string | null; sessionRuntimeConfig?: SessionRuntimeConfig } // kilocode_change
 	}): Promise<void> {
 		if (this.isInitialized) {
 			logs.warn("Extension service already initialized", "ExtensionService")

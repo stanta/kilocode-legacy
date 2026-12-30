@@ -17,6 +17,7 @@ import {
 	modelsConfigAtom,
 	modelsLoadingAtom,
 	effectiveModelIdAtom,
+	selectedModelIdAtom,
 	setSelectedModelIdAtom,
 } from "../state/atoms/models"
 import { effectiveModeSlugAtom } from "../state/atoms/modes"
@@ -350,6 +351,7 @@ function NewAgentForm() {
 	const modelsConfig = useAtomValue(modelsConfigAtom)
 	const modelsLoading = useAtomValue(modelsLoadingAtom)
 	const effectiveModelId = useAtomValue(effectiveModelIdAtom)
+	const explicitlySelectedModelId = useAtomValue(selectedModelIdAtom)
 	const effectiveModeSlug = useAtomValue(effectiveModeSlugAtom)
 	const [isStarting, setIsStarting] = useState(false)
 	const [isFocused, setIsFocused] = useState(false)
@@ -436,7 +438,7 @@ function NewAgentForm() {
 			versions: versionCount,
 			labels,
 			existingBranch: selectedBranch || undefined,
-			model: effectiveModelId || undefined,
+			model: explicitlySelectedModelId || undefined,
 			mode: effectiveModeSlug || undefined,
 			images,
 			yoloMode,

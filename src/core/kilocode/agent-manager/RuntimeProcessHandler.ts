@@ -23,7 +23,7 @@ import type {
 	ErrorStreamEvent,
 	CompleteStreamEvent,
 } from "./CliOutputParser"
-import { getModelId, withModelId, type ClineMessage, type ModeConfig, type ProviderSettings } from "@roo-code/types" // kilocode_change
+import { getModelId, withModelId, type ClineMessage, type ModeConfig, type ProviderSettings, type SessionRuntimeConfig, sessionRuntimeConfigSchema } from "@roo-code/types" // kilocode_change
 import { Package } from "../../../shared/package"
 import { buildApiHandler } from "../../../api" // kilocode_change
 
@@ -64,6 +64,7 @@ interface SessionMetadata {
 	createdAt: string
 	mode: string | null
 	model: string | null // kilocode_change
+	sessionRuntimeConfig?: SessionRuntimeConfig
 }
 
 /**
@@ -118,6 +119,7 @@ export interface RuntimeProcessHandlerCallbacks {
 	onPaymentRequiredPrompt?: (payload: KilocodePayload) => void
 	onSessionCompleted?: (sessionId: string, exitCode: number | null) => void
 	onModeChanged?: (sessionId: string, mode: string, previousMode: string) => void
+	onRoleSnapshot?: (sessionId: string, snapshot: SessionRuntimeConfig) => void
 	onWorktreeSessionCreated?: (sessionId: string, worktreePath: string) => void // Called when a worktree session is created
 }
 
@@ -223,6 +225,7 @@ export class RuntimeProcessHandler {
 			label?: string
 			gitUrl?: string
 			apiConfiguration?: ProviderSettings
+			roleProviderSession?: SessionRuntimeConfig | null
 			worktreeInfo?: { branch: string; path: string; parentBranch: string }
 			model?: string
 			mode?: string // Mode slug (e.g., "code", "architect", "debug")
@@ -259,6 +262,7 @@ export class RuntimeProcessHandler {
 		const config: Record<string, unknown> = {
 			workspace,
 			providerSettings,
+			roleProviderSession: options?.roleProviderSession,
 			mode: modeToUse, // Use provided mode or default to "code"
 			customModes: options?.customModes, // Pass custom modes to agent process
 			autoApprove: options?.autoApprove ?? true, // Default to auto-approve for agent manager
@@ -319,6 +323,7 @@ export class RuntimeProcessHandler {
 					label?: string
 					gitUrl?: string
 					apiConfiguration?: ProviderSettings
+					roleProviderSession?: SessionRuntimeConfig | null
 					existingBranch?: string
 					shellPath?: string // Ignored - for CliProcessHandler compatibility
 					worktreeInfo?: { branch: string; path: string; parentBranch: string }
@@ -668,6 +673,12 @@ export class RuntimeProcessHandler {
 				chatMessages?: ClineMessage[]
 				clineMessages?: ClineMessage[]
 				mode?: string
+				currentTaskItem?: { parentTaskId?: string; sessionRuntimeConfig?: unknown }
+			}
+			const item = state.currentTaskItem
+			if (item && !item.parentTaskId) {
+				const parsed = sessionRuntimeConfigSchema.safeParse(item.sessionRuntimeConfig)
+				if (parsed.success && parsed.data.version === 2) this.callbacks.onRoleSnapshot?.(sessionId, parsed.data)
 			}
 			// Handle both property names - extension uses clineMessages internally
 			const chatMessages = state.chatMessages || state.clineMessages

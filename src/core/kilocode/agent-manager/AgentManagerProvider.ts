@@ -27,7 +27,8 @@ import { getViteDevServerConfig } from "../../webview/getViteDevServerConfig"
 import { getRemoteUrl } from "../../../services/code-index/managed/git-utils"
 import { normalizeGitUrl } from "./normalizeGitUrl"
 import type { ClineMessage } from "@roo-code/types"
-import { getModelId, type ModeConfig, type ProviderSettings } from "@roo-code/types"
+import { getModelId, withModelId, type ModeConfig, type ProviderSettings, type SessionRuntimeConfig } from "@roo-code/types"
+import { persistedRoleSession, hydrateRoleSession } from "../../config/RoleProviderSession"
 import { DEFAULT_MODE_SLUG, DEFAULT_MODES } from "@roo-code/types"
 import {
 	captureAgentManagerOpened,
@@ -196,7 +197,18 @@ export class AgentManagerProvider implements vscode.Disposable {
 				})
 			},
 			onPaymentRequiredPrompt: (payload) => this.showPaymentRequiredPrompt(payload),
-			onSessionRenamed: (oldId, newId) => this.handleSessionRenamed(oldId, newId),
+			onRoleSnapshot: (sessionId, snapshot) => {
+				const key = `agentRoleSnapshot:${sessionId}`
+				const safe = persistedRoleSession(snapshot)
+				if (JSON.stringify(this.context.globalState.get(key)) !== JSON.stringify(safe)) {
+					void this.context.globalState.update(key, safe)
+				}
+			},
+			onSessionRenamed: (oldId, newId) => {
+				const snapshot = this.context.globalState.get<SessionRuntimeConfig>(`agentRoleSnapshot:${oldId}`)
+				if (snapshot) void this.context.globalState.update(`agentRoleSnapshot:${newId}`, snapshot)
+				this.handleSessionRenamed(oldId, newId)
+			},
 			onModeChanged: (sessionId, mode, previousMode) => {
 				this.outputChannel.appendLine(
 					`[AgentManager] Mode changed for session ${sessionId}: ${previousMode} -> ${mode}`,
@@ -799,6 +811,7 @@ export class AgentManagerProvider implements vscode.Disposable {
 					createdAt: string
 					mode: string | null
 					model: string | null // kilocode_change
+					sessionRuntimeConfig?: SessionRuntimeConfig
 				}
 			} // For resuming with history
 		},
@@ -826,6 +839,37 @@ export class AgentManagerProvider implements vscode.Disposable {
 			)
 		}
 
+		let roleSession: SessionRuntimeConfig | undefined
+		try {
+			const base = this.provider.getRuntimeProviderProfile()
+			if (options.sessionId) {
+				const saved = options.sessionData?.metadata.sessionRuntimeConfig ?? this.context.globalState.get<SessionRuntimeConfig>(`agentRoleSnapshot:${options.sessionId}`)
+				if (saved?.version === 2) {
+					if (!options.sessionData) throw new Error("Saved role configuration requires the original session history")
+					roleSession = await hydrateRoleSession(saved, this.provider.providerSettingsManager)
+					options.sessionData.metadata.sessionRuntimeConfig = persistedRoleSession(roleSession)
+				}
+			} else {
+				let explicitStart: { name: string; settings: ProviderSettings; id?: string } | undefined
+				if (options.model && apiConfiguration) {
+					const override = withModelId(apiConfiguration, options.model)
+					if (!override.ok) throw new Error(override.error)
+					const profile = (await this.provider.providerSettingsManager.listConfig()).find((p) => p.name === base.currentApiConfigName && p.apiProvider === apiConfiguration?.apiProvider)
+					explicitStart = { name: base.currentApiConfigName, settings: override.settings, id: profile?.id }
+				}
+				roleSession = await this.provider.prepareRoleSessionForTask(workspace, options.mode || "code", "agents", base, explicitStart)
+			}
+			if (roleSession) {
+				const active = roleSession.modeBindings?.[roleSession.currentMode ?? ""]
+				if (!active || active.blocked) throw new Error(active?.diagnostic ?? "Missing agent role binding")
+				apiConfiguration = active.apiConfiguration
+			}
+		} catch (error) {
+			void vscode.window.showErrorMessage(error instanceof Error ? error.message : "Unable to resolve agent role configuration")
+			onSetupFailed?.()
+			return false
+		}
+
 		if (apiConfiguration?.apiProvider === "qwen-subscription") {
 			const message = "Qwen subscription is not supported in isolated Agent Manager processes yet. Use the Kilo Code sidebar."
 			this.outputChannel.appendLine(message)
@@ -838,7 +882,7 @@ export class AgentManagerProvider implements vscode.Disposable {
 		// This ensures the agent has access to all mode configurations without needing to fetch them
 		let customModes: ModeConfig[] | undefined
 		try {
-			customModes = await this.provider.customModesManager.getCustomModes()
+			customModes = roleSession?.customModes ?? await this.provider.customModesManager.getCustomModes()
 			const modeSlugs = customModes.map((m) => `${m.slug}(${m.source || "local"})`).join(", ")
 			this.outputChannel.appendLine(
 				`[AgentManager] Fetched ${customModes.length} custom modes for agent process: [${modeSlugs}]`,
@@ -857,11 +901,22 @@ export class AgentManagerProvider implements vscode.Disposable {
 		// When using OpenAI Codex (ChatGPT Plus/Pro), pass OAuth credentials to the agent process
 		// so it can authenticate; the agent process has its own context and no access to main extension secrets
 		let secrets: Record<string, string> | undefined
-		if (apiConfiguration?.apiProvider === "openai-codex") {
+		if (roleSession) {
+			const bindings = [...Object.values(roleSession.modeBindings ?? {}), roleSession.baseBinding]
+			const ids = bindings.flatMap((b) => b?.profileId ? [b.profileId] : [])
+			try {
+				secrets = await this.provider.providerSettingsManager.exportAgentRoleProfileSecrets(ids, roleSession.activeApiConfigName)
+			} catch {
+				void vscode.window.showErrorMessage("Unable to load isolated agent profiles")
+				onSetupFailed?.()
+				return false
+			}
+		}
+		if (apiConfiguration?.apiProvider === "openai-codex" || Object.values(roleSession?.modeBindings ?? {}).some((binding) => binding.provider === "openai-codex")) {
 			try {
 				const credentialsJson = await this.context.secrets.get(OPENAI_CODEX_CREDENTIALS_KEY)
 				if (credentialsJson) {
-					secrets = { [OPENAI_CODEX_CREDENTIALS_KEY]: credentialsJson }
+					secrets = { ...secrets, [OPENAI_CODEX_CREDENTIALS_KEY]: credentialsJson }
 					this.outputChannel.appendLine("[AgentManager] Passing OpenAI Codex credentials to agent process")
 				} else {
 					this.outputChannel.appendLine(
@@ -885,6 +940,9 @@ export class AgentManagerProvider implements vscode.Disposable {
 			{
 				...options,
 				apiConfiguration,
+				model: roleSession ? undefined : options.model,
+				mode: roleSession?.currentMode ?? options.mode,
+				roleProviderSession: roleSession ? persistedRoleSession(roleSession) : null,
 				customModes,
 				// Pass worktree info for session state tracking
 				worktreeInfo: options.worktreeInfo,
@@ -1453,6 +1511,7 @@ export class AgentManagerProvider implements vscode.Disposable {
 						createdAt: string
 						mode: string | null
 						model: string | null // kilocode_change
+						sessionRuntimeConfig?: SessionRuntimeConfig
 					}
 			  }
 			| undefined

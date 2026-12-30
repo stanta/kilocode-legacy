@@ -34,6 +34,7 @@ import {
 	type CreateTaskOptions,
 	type ExecutionContext, // kilocode_change
 	type SessionRuntimeConfig, // kilocode_change
+	sessionRuntimeConfigSchema,
 	type RoleBindingMetadata, // kilocode_change
 	type TokenUsage,
 	type ToolUsage,
@@ -750,7 +751,7 @@ export class ClineProvider
 				// Update list.
 				await this.refreshGlobalProviderProfileMetadata()
 
-				if (result.activeProfileChanged && result.activeProfileId && this.getCurrentTask()?.getSessionRuntimeConfig().version !== 2) {
+				if (result.activeProfileChanged && result.activeProfileId && this.getCurrentTask()?.getSessionRuntimeConfig?.().version !== 2) {
 					// Reload full settings for new active profile.
 					const profile = await this.providerSettingsManager.getProfile({
 						id: result.activeProfileId,
@@ -3078,8 +3079,8 @@ export class ClineProvider
 	> {
 		const stateValues = this.contextProxy.getValues()
 		const liveCustomModes = await this.customModesManager.getCustomModes()
-		const sessionModes = this.getCurrentTask()?.getSessionRuntimeConfig().customModes
-		const customModes = sessionModes ? [...new Map([...sessionModes, ...liveCustomModes.filter((m) => m.source === "organization")].map((m) => [m.slug, m])).values()] : liveCustomModes
+		const sessionModes = this.getCurrentTask()?.getSessionRuntimeConfig?.().customModes
+		const customModes = sessionModes ? [...new Map([...liveCustomModes, ...sessionModes, ...liveCustomModes.filter((m) => m.source === "organization")].map((m) => [m.slug, m])).values()] : liveCustomModes
 
 		// kilocode_change start: expose this provider/window's runtime profile instead of the global default
 		const runtimeProviderProfile = this.ensureRuntimeProviderProfileInitialized()
@@ -3671,11 +3672,26 @@ export class ClineProvider
 	// of tasks, each one being a sub task of the previous one until the main
 	// task is finished.
 	// kilocode_change start: role defaults are resolved only at session creation.
+	private agentStartupSnapshotConsumed = false
+
+	private async consumeAgentStartupSnapshot(): Promise<SessionRuntimeConfig | null | undefined> {
+		if (this.agentStartupSnapshotConsumed || !process.env.AGENT_CONFIG) return undefined
+		this.agentStartupSnapshotConsumed = true
+		const config = JSON.parse(process.env.AGENT_CONFIG) as { roleProviderSession?: unknown }
+		if (config.roleProviderSession === null) return null
+		if (config.roleProviderSession === undefined) return undefined
+		const parsed = sessionRuntimeConfigSchema.parse(config.roleProviderSession)
+		if (parsed.version !== 2 || parsed.executionContext !== "agents") throw new Error("Invalid agent role snapshot")
+		return hydrateRoleSession(parsed, this.providerSettingsManager)
+	}
+
 	private getRoleExecutionContext(): ExecutionContext {
 		const explicit = process.env.KILO_EXECUTION_CONTEXT
 		if (explicit === "dialogs" || explicit === "cli" || explicit === "agents") return explicit
+		if (process.env.AGENT_CONFIG) return "agents"
+		if (typeof vscode.env?.appName !== "string") return "dialogs"
 		const wrapper = getKiloCodeWrapperProperties()
-		if (wrapper.kiloCodeWrapper === "agent-manager" || process.env.AGENT_CONFIG) return "agents"
+		if (wrapper.kiloCodeWrapper === "agent-manager") return "agents"
 		return wrapper.kiloCodeWrapperCode === "cli" ? "cli" : "dialogs"
 	}
 
@@ -3705,7 +3721,7 @@ export class ClineProvider
 			profiles: this.providerSettingsManager,
 			base: { name: base.currentApiConfigName, settings: base.apiConfiguration },
 			explicitStart,
-			allowed: (settings) => ProfileValidator.isProfileAllowed(settings, organizationAllowList),
+			allowed: (settings) => (context !== "agents" || settings.apiProvider !== "qwen-subscription") && ProfileValidator.isProfileAllowed(settings, organizationAllowList),
 			freeModel: async (settings) => (await getKilocodeDefaultModel(settings.kilocodeToken, settings.kilocodeOrganizationId)).defaultFreeModel,
 			warn: (message) => this.log(message),
 		})
@@ -3719,10 +3735,11 @@ export class ClineProvider
 		options: CreateTaskOptions & { initialMode?: string; executionContext?: ExecutionContext; preparedRoleSession?: SessionRuntimeConfig | null } = {},
 		configuration: RooCodeSettings = {},
 	): Promise<Task> {
-		const executionContext = options.executionContext ?? parentTask?.getSessionRuntimeConfig().executionContext ?? this.getRoleExecutionContext()
+		const executionContext = options.executionContext ?? parentTask?.getSessionRuntimeConfig?.().executionContext ?? this.getRoleExecutionContext()
 		const workspace = parentTask?.cwd ?? this.cwd
-		const files = options.preparedRoleSession === undefined ? await readRoleDefaultsFiles(workspace) : undefined
-		const configured = !!options.preparedRoleSession || (files !== undefined && hasRoleDefaults(files))
+		const preparedRoleSession = options.preparedRoleSession === undefined && !parentTask ? await this.consumeAgentStartupSnapshot() : options.preparedRoleSession
+		const files = preparedRoleSession === undefined ? await readRoleDefaultsFiles(workspace) : undefined
+		const configured = !!preparedRoleSession || (files !== undefined && hasRoleDefaults(files))
 		let explicitStart: { name: string; settings: ProviderSettings; id?: string } | undefined
 		if (configuration) {
 			const globalConfiguration: RooCodeSettings = {}
@@ -3744,7 +3761,8 @@ export class ClineProvider
 				const runtime = this.getRuntimeProviderProfile()
 				const selected = currentApiConfigName ? await this.resolveProviderProfileForRuntime({ name: currentApiConfigName }) : undefined
 				const { currentApiConfigName: _profileName, ...overrides } = runtimeConfiguration
-				const source = selected ?? runtime.apiConfiguration
+				const { name: _selectedName, id: _selectedId, ...selectedSettings } = selected ?? { name: undefined, id: undefined }
+				const source = selected ? selectedSettings : runtime.apiConfiguration
 				if (selected && apiProvider && selected.apiProvider !== apiProvider) throw new Error("Explicit profile/provider mismatch")
 				explicitStart = {
 					name: currentApiConfigName ?? runtime.currentApiConfigName,
@@ -3802,7 +3820,7 @@ export class ClineProvider
 		// kilocode_change start: seed a new task from global/window defaults exactly once, then detach.
 		const runtimeProfile = this.getRuntimeProviderProfile()
 		const initialMode = options.initialMode ?? configuration.mode ?? runtimeProfile.currentMode ?? defaultModeSlug
-		const snapshot = options.preparedRoleSession ?? (configured ? await this.prepareRoleSessionForTask(workspace, initialMode, executionContext, runtimeProfile, explicitStart, files) : undefined)
+		const snapshot = preparedRoleSession ?? (configured ? await this.prepareRoleSessionForTask(workspace, initialMode, executionContext, runtimeProfile, explicitStart, files) : undefined)
 		const activeBinding = snapshot?.modeBindings?.[snapshot.currentMode ?? initialMode]
 		const apiConfiguration = { ...(activeBinding?.apiConfiguration ?? stateApiConfiguration) }
 		if (!snapshot) this.setRuntimeMode(initialMode)
@@ -3951,8 +3969,8 @@ export class ClineProvider
 
 	public async getModes(): Promise<{ slug: string; name: string }[]> {
 		try {
-			const customModes = await this.customModesManager.getCustomModes()
-			return [...DEFAULT_MODES, ...customModes].map(({ slug, name }) => ({ slug, name }))
+			const { customModes } = await this.getState()
+			return [...new Map([...DEFAULT_MODES, ...customModes].map((m) => [m.slug, m])).values()].map(({ slug, name }) => ({ slug, name }))
 		} catch (error) {
 			return DEFAULT_MODES.map(({ slug, name }) => ({ slug, name }))
 		}

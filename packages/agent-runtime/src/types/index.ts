@@ -6,6 +6,7 @@
 // Re-export from @roo-code/types
 export type {
 	ProviderSettings,
+	SessionRuntimeConfig,
 	ProviderSettingsEntry,
 	ProviderName,
 	HistoryItem,

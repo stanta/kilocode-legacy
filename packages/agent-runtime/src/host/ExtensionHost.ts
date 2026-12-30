@@ -1,7 +1,7 @@
 import { EventEmitter } from "events"
 import { createVSCodeAPIMock, type IdentityInfo, type ExtensionContext } from "./VSCode.js"
 import { logs } from "../utils/logger.js"
-import type { ExtensionMessage, WebviewMessage, ExtensionState, ModeConfig, HistoryItem } from "../types/index.js" // kilocode_change
+import type { ExtensionMessage, WebviewMessage, ExtensionState, ModeConfig, HistoryItem, SessionRuntimeConfig } from "../types/index.js" // kilocode_change
 import { argsToMessage } from "../utils/safe-stringify.js"
 
 export interface ExtensionHostOptions {
@@ -220,7 +220,7 @@ export class ExtensionHost extends EventEmitter {
 		sessionId: string
 		uiMessages: unknown[]
 		apiConversationHistory: unknown[]
-		metadata: { sessionId: string; title: string; createdAt: string; mode: string | null; model: string | null } // kilocode_change
+		metadata: { sessionId: string; title: string; createdAt: string; mode: string | null; model: string | null; sessionRuntimeConfig?: SessionRuntimeConfig } // kilocode_change
 	}): Promise<ExtensionAPI> {
 		if (this.isActivated) {
 			return this.getAPI()
@@ -1277,7 +1277,7 @@ export class ExtensionHost extends EventEmitter {
 		sessionId: string
 		uiMessages: unknown[]
 		apiConversationHistory: unknown[]
-		metadata: { sessionId: string; title: string; createdAt: string; mode: string | null; model: string | null } // kilocode_change
+		metadata: { sessionId: string; title: string; createdAt: string; mode: string | null; model: string | null; sessionRuntimeConfig?: SessionRuntimeConfig } // kilocode_change
 	}): Promise<void> {
 		logs.info("Pre-seeding task history for resume", "ExtensionHost", {
 			sessionId: resumeData.sessionId,
@@ -1291,6 +1291,7 @@ export class ExtensionHost extends EventEmitter {
 			resumeData.metadata.title,
 			new Date(resumeData.metadata.createdAt).getTime(),
 			resumeData.metadata.mode || "code",
+			resumeData.metadata.sessionRuntimeConfig,
 		)
 
 		// 2. Write task files to disk
@@ -1304,7 +1305,7 @@ export class ExtensionHost extends EventEmitter {
 	 * This is required before calling showTaskWithId, as the extension looks up
 	 * the task in taskHistory to get metadata before loading from files.
 	 */
-	public async addHistoryItemForResume(taskId: string, task: string, ts: number, mode: string): Promise<void> {
+	public async addHistoryItemForResume(taskId: string, task: string, ts: number, mode: string, sessionRuntimeConfig?: SessionRuntimeConfig): Promise<void> {
 		const globalState = this.vscodeAPI?.context?.globalState
 		if (!globalState) {
 			throw new Error("Cannot add history item: globalState not available")
@@ -1337,7 +1338,8 @@ export class ExtensionHost extends EventEmitter {
 			tokensOut: getExistingNumber(existingItem?.tokensOut) ?? 0,
 			totalCost: getExistingNumber(existingItem?.totalCost) ?? 0,
 			size: getExistingNumber(existingItem?.size) ?? 0,
-			mode: getExistingString(existingItem?.mode) ?? mode,
+			mode: sessionRuntimeConfig?.currentMode ?? getExistingString(existingItem?.mode) ?? mode,
+			...(sessionRuntimeConfig ? { sessionRuntimeConfig, apiConfigName: sessionRuntimeConfig.activeApiConfigName } : {}),
 			workspace: getExistingString(existingItem?.workspace) ?? this.options.workspacePath,
 			mentionCount: getExistingNumber(existingItem?.mentionCount) ?? 0,
 			isFavorited: getExistingBoolean(existingItem?.isFavorited) ?? false,

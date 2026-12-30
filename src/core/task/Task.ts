@@ -786,7 +786,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			condensingApiConfigId: args.condensingApiConfigId,
 			customCondensingPrompt: args.customCondensingPrompt,
 			provider: apiConfiguration.apiProvider,
-			modelId: getModelId(apiConfiguration),
+			modelId: getModelId(apiConfiguration) ?? apiConfiguration.vsCodeLmModelSelector?.id,
 			toolProtocol: args.toolProtocol ?? apiConfiguration.toolProtocol,
 			updatedAt: args.updatedAt ?? Date.now(),
 			source: args.source,
@@ -868,7 +868,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			currentMode,
 			activeApiConfigName: binding?.apiConfigName,
 			activeProvider: binding?.apiConfiguration.apiProvider,
-			activeModelId: binding ? getModelId(binding.apiConfiguration) : undefined,
+			activeModelId: binding ? getModelId(binding.apiConfiguration) ?? binding.apiConfiguration.vsCodeLmModelSelector?.id : undefined,
 			toolProtocol: binding?.toolProtocol ?? this._taskToolProtocol,
 			updatedAt: Date.now(),
 		}

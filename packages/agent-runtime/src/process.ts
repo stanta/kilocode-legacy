@@ -48,7 +48,7 @@
 
 import { createExtensionService, type ExtensionService } from "./services/extension.js"
 import { logs, setLogger, createIPCLogger } from "./utils/logger.js"
-import type { ExtensionMessage, WebviewMessage, ExtensionState, ModeConfig, ProviderSettings } from "./types/index.js"
+import type { ExtensionMessage, WebviewMessage, ExtensionState, ModeConfig, ProviderSettings, SessionRuntimeConfig } from "./types/index.js"
 
 /**
  * Agent configuration passed via AGENT_CONFIG environment variable
@@ -59,6 +59,7 @@ interface AgentConfig {
 
 	// Provider settings (passed in, not read from files)
 	providerSettings: ProviderSettings
+	roleProviderSession?: SessionRuntimeConfig | null
 
 	// Mode configuration
 	mode?: string
@@ -104,6 +105,7 @@ interface AgentConfig {
 			createdAt: string
 			mode: string | null
 			model: string | null // kilocode_change
+			sessionRuntimeConfig?: SessionRuntimeConfig
 		}
 	}
 	// kilocode_change start
@@ -121,6 +123,7 @@ interface SessionMetadata {
 	createdAt: string
 	mode: string | null
 	model: string | null // kilocode_change
+	sessionRuntimeConfig?: SessionRuntimeConfig
 }
 
 /**
@@ -287,7 +290,7 @@ async function main(): Promise<void> {
 				const extensionHost = agent!.getExtensionHost()
 				const stateConfig: Partial<ExtensionState> = {
 					apiConfiguration: config.providerSettings,
-					currentApiConfigName: "default",
+					currentApiConfigName: config.roleProviderSession?.activeApiConfigName ?? "default",
 					mode: config.mode || "code",
 				}
 
@@ -437,6 +440,7 @@ async function main(): Promise<void> {
 									resumeData.metadata.title,
 									new Date(resumeData.metadata.createdAt).getTime(),
 									resumeData.metadata.mode || "code",
+									resumeData.metadata.sessionRuntimeConfig,
 								)
 
 								// 2. Write session data to local task directory so showTaskWithId can load it

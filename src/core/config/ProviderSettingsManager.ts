@@ -780,6 +780,16 @@ export class ProviderSettingsManager {
 		})
 	}
 
+	/** Export only the profiles explicitly referenced by an isolated agent's snapshot. */
+	public async exportAgentRoleProfileSecrets(ids: string[], activeName?: string): Promise<Record<string, string>> {
+		const profiles = await this.load()
+		const selected = new Set(ids)
+		const apiConfigs = Object.fromEntries(Object.entries(profiles.apiConfigs).filter(([, profile]) => !!profile.id && selected.has(profile.id)))
+		if (!Object.keys(apiConfigs).length) return {}
+		const currentApiConfigName = activeName && Object.hasOwn(apiConfigs, activeName) ? activeName : Object.keys(apiConfigs)[0]
+		return { [this.secretsKey]: JSON.stringify({ ...profiles, apiConfigs, currentApiConfigName, modeApiConfigs: {}, cloudProfileIds: [] }) }
+	}
+
 	private get secretsKey() {
 		return `${ProviderSettingsManager.SCOPE_PREFIX}api_config`
 	}
