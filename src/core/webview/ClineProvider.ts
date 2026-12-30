@@ -32,6 +32,9 @@ import {
 	type CloudUserInfo,
 	type CloudOrganizationMembership,
 	type CreateTaskOptions,
+	type ExecutionContext, // kilocode_change
+	type SessionRuntimeConfig, // kilocode_change
+	type RoleBindingMetadata, // kilocode_change
 	type TokenUsage,
 	type ToolUsage,
 	type ExtensionMessage,
@@ -120,7 +123,8 @@ import { stringifyError } from "../../shared/kilocode/errorUtils"
 import isWsl from "is-wsl"
 import { getKilocodeDefaultModel } from "../../api/providers/kilocode/getKilocodeDefaultModel"
 import { getEffectiveTelemetrySetting, getKiloCodeWrapperProperties } from "../../core/kilocode/wrapper"
-import { getKilocodeConfig, KilocodeConfig } from "../../utils/kilo-config-file"
+import { getKilocodeConfig, KilocodeConfig, readRoleDefaultsFiles } from "../../utils/kilo-config-file"
+import { hasRoleDefaults, prepareRoleSession, persistedRoleSession, hydrateRoleSession, hydrateRoleBinding, roleBindingMetadata } from "../config/RoleProviderSession" // kilocode_change
 import { resolveToolProtocol } from "../../utils/resolveToolProtocol"
 import { kilo_execIfExtension } from "../../shared/kilocode/cli-sessions/extension/session-manager-utils"
 import { DeviceAuthHandler } from "../kilocode/webview/deviceAuthHandler"
@@ -187,6 +191,7 @@ export class ClineProvider
 	private static readonly PENDING_OPERATION_TIMEOUT_MS = 30000 // 30 seconds
 	// kilocode_change start: each provider/window owns its active chat runtime selection
 	private runtimeProviderProfile?: RuntimeProviderProfileSnapshot
+	private modeSwitchRevision = 0 // kilocode_change
 	private workspaceRestoreUnsubscribe?: () => void
 	private staleWorkspaceRestore?: { sourceTaskId: string; commitHash: string; acknowledged: boolean }
 	// kilocode_change end
@@ -420,7 +425,7 @@ export class ClineProvider
 	private async applyRuntimeProviderProfile(
 		name: string,
 		providerSettings: ProviderSettings,
-		options: { persistTaskHistory?: boolean; forceRebuild?: boolean } = {},
+		options: { persistTaskHistory?: boolean; forceRebuild?: boolean; profileId?: string } = {},
 	): Promise<void> {
 		this.setRuntimeProviderProfile(name, providerSettings)
 		const task = this.getCurrentTask()
@@ -432,6 +437,7 @@ export class ClineProvider
 				apiConfiguration: providerSettings,
 				toolProtocol: this.getTaskSessionRuntimeConfig(task).toolProtocol,
 				source: "profile-switch",
+				bindingMetadata: { profileId: options.profileId, blocked: false, diagnostic: undefined, credentialKeys: undefined, assignmentSource: "manual" },
 			})
 			this.setRuntimeProviderProfile(name, providerSettings, mode)
 		}
@@ -598,6 +604,7 @@ export class ClineProvider
 			apiConfiguration: ProviderSettings
 			toolProtocol?: NonNullable<HistoryItem["sessionRuntimeConfig"]>["toolProtocol"]
 			source?: NonNullable<HistoryItem["sessionRuntimeConfig"]>["source"]
+			bindingMetadata?: RoleBindingMetadata // kilocode_change
 		},
 	): NonNullable<HistoryItem["sessionRuntimeConfig"]> {
 		const taskWithRuntime = task as unknown as {
@@ -743,7 +750,7 @@ export class ClineProvider
 				// Update list.
 				await this.refreshGlobalProviderProfileMetadata()
 
-				if (result.activeProfileChanged && result.activeProfileId) {
+				if (result.activeProfileChanged && result.activeProfileId && this.getCurrentTask()?.getSessionRuntimeConfig().version !== 2) {
 					// Reload full settings for new active profile.
 					const profile = await this.providerSettingsManager.getProfile({
 						id: result.activeProfileId,
@@ -1299,6 +1306,11 @@ export class ClineProvider
 		historyItem: HistoryItem & { rootTask?: Task; parentTask?: Task },
 		options?: { startTask?: boolean },
 	) {
+		// kilocode_change start: restore credential references, never recompute JSON defaults.
+		if (historyItem.sessionRuntimeConfig?.version === 2) {
+			historyItem = { ...historyItem, sessionRuntimeConfig: await hydrateRoleSession(historyItem.sessionRuntimeConfig, this.providerSettingsManager) }
+		}
+		// kilocode_change end
 		// Check if we're rehydrating the current task to avoid flicker
 		const currentTask = this.getCurrentTask()
 		const isRehydratingCurrentTask = currentTask && currentTask.taskId === historyItem.id
@@ -1311,7 +1323,7 @@ export class ClineProvider
 		if (historyItem.mode || historyItem.sessionRuntimeConfig?.currentMode) {
 			// Validate that the mode still exists
 			const restoredMode = historyItem.sessionRuntimeConfig?.currentMode ?? historyItem.mode ?? defaultModeSlug
-			const customModes = await this.customModesManager.getCustomModes()
+			const customModes = historyItem.sessionRuntimeConfig?.customModes ?? await this.customModesManager.getCustomModes()
 			const modeExists = getModeBySlug(restoredMode, customModes) !== undefined
 
 			if (!modeExists) {
@@ -1329,6 +1341,7 @@ export class ClineProvider
 
 			const sessionBinding = historyItem.sessionRuntimeConfig?.modeBindings?.[effectiveMode]
 			if (sessionBinding) {
+				this.warnRoleBinding(sessionBinding)
 				this.setRuntimeProviderProfile(
 					sessionBinding.apiConfigName ??
 						historyItem.apiConfigName ??
@@ -1798,14 +1811,26 @@ export class ClineProvider
 	 * @param newMode The mode to switch to
 	 */
 	public async handleModeSwitch(newMode: Mode, options?: { reviewScope?: "uncommitted" | "branch" }) {
+		const revision = ++this.modeSwitchRevision
 		const task = this.getCurrentTask()
 		const listApiConfig = await this.refreshGlobalProviderProfileMetadata()
 		let nextApiConfigName = this.getRuntimeProviderProfile().currentApiConfigName
 		let nextProviderSettings = this.getRuntimeProviderProfile().apiConfiguration
 
-		const taskSessionRuntimeConfig = task ? this.getTaskSessionRuntimeConfig(task) : undefined
-		const existingBinding = taskSessionRuntimeConfig?.modeBindings?.[newMode]
-		if (existingBinding) {
+		const taskSessionRuntimeConfig = task ? (task.getRuntimeSessionConfig?.() ?? this.getTaskSessionRuntimeConfig(task)) : undefined
+		let existingBinding = taskSessionRuntimeConfig?.modeBindings?.[newMode]
+		if (taskSessionRuntimeConfig?.version === 2) {
+			const state = await this.getState()
+			if (!getModeBySlug(newMode, state.customModes)) throw new Error(`Unknown role: ${newMode}`)
+			existingBinding ??= taskSessionRuntimeConfig.baseBinding
+			if (!existingBinding) throw new Error("Missing session role binding")
+			if (existingBinding.profileId) existingBinding = await hydrateRoleBinding(existingBinding, this.providerSettingsManager)
+			if (!existingBinding.blocked && !ProfileValidator.isProfileAllowed(existingBinding.apiConfiguration, state.organizationAllowList)) {
+				existingBinding = { ...existingBinding, blocked: true, diagnostic: "Role model is not allowed by the organization" }
+			}
+			nextApiConfigName = existingBinding.apiConfigName ?? nextApiConfigName
+			nextProviderSettings = existingBinding.apiConfiguration
+		} else if (existingBinding) {
 			nextApiConfigName = existingBinding.apiConfigName ?? nextApiConfigName
 			nextProviderSettings = existingBinding.apiConfiguration
 		} else {
@@ -1832,15 +1857,18 @@ export class ClineProvider
 			}
 		}
 
+		if (revision !== this.modeSwitchRevision || task !== this.getCurrentTask()) {
+			throw new Error("Mode switch superseded by a newer task or role")
+		}
 		if (task) {
 			TelemetryService.instance.captureModeSwitch(task.taskId, newMode)
-			task.emit(RooCodeEventName.TaskModeSwitched, task.taskId, newMode)
 			this.setTaskSessionModeBinding(task, {
 				mode: newMode,
 				apiConfigName: nextApiConfigName,
 				apiConfiguration: nextProviderSettings,
-				toolProtocol: existingBinding?.toolProtocol ?? taskSessionRuntimeConfig?.toolProtocol,
+				toolProtocol: taskSessionRuntimeConfig?.version === 2 ? taskSessionRuntimeConfig.toolProtocol : existingBinding?.toolProtocol ?? taskSessionRuntimeConfig?.toolProtocol,
 				source: existingBinding ? "mode-switch" : "global-default",
+				bindingMetadata: taskSessionRuntimeConfig?.version === 2 ? roleBindingMetadata(existingBinding) : undefined,
 			})
 			this.setRuntimeProviderProfile(nextApiConfigName, nextProviderSettings, newMode)
 			this.updateTaskApiHandlerIfNeeded(nextProviderSettings, { forceRebuild: true })
@@ -1872,6 +1900,8 @@ export class ClineProvider
 			this.setRuntimeProviderProfile(nextApiConfigName, nextProviderSettings, newMode)
 		}
 
+		if (task) task.emit(RooCodeEventName.TaskModeSwitched, task.taskId, newMode)
+		if (existingBinding && taskSessionRuntimeConfig?.version === 2) this.warnRoleBinding(existingBinding)
 		this.emit(RooCodeEventName.ModeChanged, newMode)
 
 		await this.postStateToWebview()
@@ -1994,6 +2024,7 @@ export class ClineProvider
 				await this.applyRuntimeProviderProfile(name, providerSettings, {
 					forceRebuild: true,
 					persistTaskHistory,
+					profileId: id,
 				})
 				// kilocode_change end
 			} else {
@@ -2103,6 +2134,7 @@ export class ClineProvider
 		await this.applyRuntimeProviderProfile(name, providerSettings, {
 			persistTaskHistory,
 			forceRebuild: true,
+			profileId: id,
 		})
 		// kilocode_change end
 	}
@@ -3045,7 +3077,9 @@ export class ClineProvider
 		>
 	> {
 		const stateValues = this.contextProxy.getValues()
-		const customModes = await this.customModesManager.getCustomModes()
+		const liveCustomModes = await this.customModesManager.getCustomModes()
+		const sessionModes = this.getCurrentTask()?.getSessionRuntimeConfig().customModes
+		const customModes = sessionModes ? [...new Map([...sessionModes, ...liveCustomModes.filter((m) => m.source === "organization")].map((m) => [m.slug, m])).values()] : liveCustomModes
 
 		// kilocode_change start: expose this provider/window's runtime profile instead of the global default
 		const runtimeProviderProfile = this.ensureRuntimeProviderProfileInitialized()
@@ -3329,6 +3363,9 @@ export class ClineProvider
 	}
 
 	async updateTaskHistory(item: HistoryItem): Promise<HistoryItem[]> {
+		if (item.sessionRuntimeConfig?.version === 2) {
+			item = { ...item, sessionRuntimeConfig: persistedRoleSession(item.sessionRuntimeConfig) }
+		}
 		const history = (this.getGlobalState("taskHistory") as HistoryItem[] | undefined) || []
 		const existingItemIndex = history.findIndex((h) => h.id === item.id)
 
@@ -3633,13 +3670,60 @@ export class ClineProvider
 	// from the stack and the caller is resumed in this way we can have a chain
 	// of tasks, each one being a sub task of the previous one until the main
 	// task is finished.
+	// kilocode_change start: role defaults are resolved only at session creation.
+	private getRoleExecutionContext(): ExecutionContext {
+		const explicit = process.env.KILO_EXECUTION_CONTEXT
+		if (explicit === "dialogs" || explicit === "cli" || explicit === "agents") return explicit
+		const wrapper = getKiloCodeWrapperProperties()
+		if (wrapper.kiloCodeWrapper === "agent-manager" || process.env.AGENT_CONFIG) return "agents"
+		return wrapper.kiloCodeWrapperCode === "cli" ? "cli" : "dialogs"
+	}
+
+	private warnRoleBinding(binding: { mode: string; diagnostic?: string }): void {
+		if (!binding.diagnostic) return
+		const message = `Role ${binding.mode}: ${binding.diagnostic}`
+		this.log(message)
+		void vscode.window.showWarningMessage(message)
+	}
+
+	public async prepareRoleSessionForTask(
+		workspace: string | undefined,
+		mode: string,
+		context: ExecutionContext,
+		base: RuntimeProviderProfileSnapshot,
+		explicitStart?: { name: string; settings: ProviderSettings; id?: string },
+		files?: Awaited<ReturnType<typeof readRoleDefaultsFiles>>,
+	): Promise<SessionRuntimeConfig | undefined> {
+		const selectedFiles = files ?? await readRoleDefaultsFiles(workspace)
+		if (!hasRoleDefaults(selectedFiles)) return undefined
+		const { organizationAllowList } = await this.getState()
+		return prepareRoleSession({
+			files: selectedFiles,
+			context,
+			mode,
+			customModes: await this.customModesManager.getCustomModes(),
+			profiles: this.providerSettingsManager,
+			base: { name: base.currentApiConfigName, settings: base.apiConfiguration },
+			explicitStart,
+			allowed: (settings) => ProfileValidator.isProfileAllowed(settings, organizationAllowList),
+			freeModel: async (settings) => (await getKilocodeDefaultModel(settings.kilocodeToken, settings.kilocodeOrganizationId)).defaultFreeModel,
+			warn: (message) => this.log(message),
+		})
+	}
+	// kilocode_change end
+
 	public async createTask(
 		text?: string,
 		images?: string[],
 		parentTask?: Task,
-		options: CreateTaskOptions = {},
+		options: CreateTaskOptions & { initialMode?: string; executionContext?: ExecutionContext; preparedRoleSession?: SessionRuntimeConfig | null } = {},
 		configuration: RooCodeSettings = {},
 	): Promise<Task> {
+		const executionContext = options.executionContext ?? parentTask?.getSessionRuntimeConfig().executionContext ?? this.getRoleExecutionContext()
+		const workspace = parentTask?.cwd ?? this.cwd
+		const files = options.preparedRoleSession === undefined ? await readRoleDefaultsFiles(workspace) : undefined
+		const configured = !!options.preparedRoleSession || (files !== undefined && hasRoleDefaults(files))
+		let explicitStart: { name: string; settings: ProviderSettings; id?: string } | undefined
 		if (configuration) {
 			const globalConfiguration: RooCodeSettings = {}
 			const runtimeConfiguration: RooCodeSettings = {}
@@ -3656,7 +3740,18 @@ export class ClineProvider
 			await this.setValues(globalConfiguration)
 
 			// kilocode_change start: task-local configuration overrides this window runtime only
-			if (currentApiConfigName || apiProvider) {
+			if (configured && Object.keys(runtimeConfiguration).length > 0) {
+				const runtime = this.getRuntimeProviderProfile()
+				const selected = currentApiConfigName ? await this.resolveProviderProfileForRuntime({ name: currentApiConfigName }) : undefined
+				const { currentApiConfigName: _profileName, ...overrides } = runtimeConfiguration
+				const source = selected ?? runtime.apiConfiguration
+				if (selected && apiProvider && selected.apiProvider !== apiProvider) throw new Error("Explicit profile/provider mismatch")
+				explicitStart = {
+					name: currentApiConfigName ?? runtime.currentApiConfigName,
+					id: selected?.id,
+					settings: { ...(apiProvider && source.apiProvider !== apiProvider ? {} : source), ...overrides },
+				}
+			} else if (currentApiConfigName || apiProvider) {
 				const runtimeName = currentApiConfigName ?? this.getRuntimeProviderProfile().currentApiConfigName
 				this.setRuntimeProviderProfile(runtimeName, {
 					...this.getRuntimeProviderProfile().apiConfiguration,
@@ -3687,7 +3782,7 @@ export class ClineProvider
 					)
 			}
 
-			if (currentApiConfigName) {
+			if (currentApiConfigName && !configured) {
 				await this.setProviderProfile(currentApiConfigName)
 			}
 		}
@@ -3706,8 +3801,11 @@ export class ClineProvider
 
 		// kilocode_change start: seed a new task from global/window defaults exactly once, then detach.
 		const runtimeProfile = this.getRuntimeProviderProfile()
-		const apiConfiguration = { ...stateApiConfiguration }
-		this.setRuntimeMode(runtimeProfile.currentMode ?? defaultModeSlug)
+		const initialMode = options.initialMode ?? configuration.mode ?? runtimeProfile.currentMode ?? defaultModeSlug
+		const snapshot = options.preparedRoleSession ?? (configured ? await this.prepareRoleSessionForTask(workspace, initialMode, executionContext, runtimeProfile, explicitStart, files) : undefined)
+		const activeBinding = snapshot?.modeBindings?.[snapshot.currentMode ?? initialMode]
+		const apiConfiguration = { ...(activeBinding?.apiConfiguration ?? stateApiConfiguration) }
+		if (!snapshot) this.setRuntimeMode(initialMode)
 		// kilocode_change end
 
 		// Single-open-task invariant: always enforce for user-initiated top-level tasks
@@ -3719,8 +3817,12 @@ export class ClineProvider
 			}
 		}
 
-		if (!ProfileValidator.isProfileAllowed(apiConfiguration, organizationAllowList)) {
+		if (!activeBinding?.blocked && !ProfileValidator.isProfileAllowed(apiConfiguration, organizationAllowList)) {
 			throw new OrganizationAllowListViolationError(t("common:errors.violated_organization_allowlist"))
+		}
+		if (activeBinding) {
+			this.setRuntimeProviderProfile(activeBinding.apiConfigName ?? "default", apiConfiguration, snapshot?.currentMode ?? initialMode)
+			this.warnRoleBinding(activeBinding)
 		}
 
 		const task = new Task({
@@ -3742,6 +3844,7 @@ export class ClineProvider
 			enableBridge: BridgeOrchestrator.isEnabled(cloudUserInfo, remoteControlEnabled),
 			initialTodos: options.initialTodos,
 			...options,
+			initialSessionRuntimeConfig: snapshot,
 		})
 
 		await this.addClineToStack(task)
@@ -4419,6 +4522,9 @@ Here is the project's README to help you get started:\n\n${mcpDetails.readmeCont
 				`[delegateParentAndOpenChild] Parent mismatch: expected ${parentTaskId}, current ${parent.taskId}`,
 			)
 		}
+		// Resolve the child snapshot before disposing the parent. A child is a new session.
+		const executionContext = parent.getSessionRuntimeConfig().executionContext ?? this.getRoleExecutionContext()
+		const childSnapshot = await this.prepareRoleSessionForTask(parent.cwd, mode, executionContext, this.getRuntimeProviderProfile())
 		// 2) Flush pending tool results to API history BEFORE disposing the parent.
 		//    This is critical for native tool protocol: when tools are called before new_task,
 		//    their tool_result blocks are in userMessageContent but not yet saved to API history.
@@ -4457,15 +4563,7 @@ Here is the project's README to help you get started:\n\n${mcpDetails.readmeCont
 		//    This ensures the child's system prompt and configuration are based on the correct mode.
 		//    The mode switch must happen before createTask() because the Task constructor
 		//    initializes its mode from provider.getState() during initializeTaskMode().
-		try {
-			await this.handleModeSwitch(mode as any)
-		} catch (e) {
-			this.log(
-				`[delegateParentAndOpenChild] handleModeSwitch failed for mode '${mode}': ${
-					(e as Error)?.message ?? String(e)
-				}`,
-			)
-		}
+		if (!childSnapshot) await this.handleModeSwitch(mode as Mode)
 
 		// 4) Create child as sole active (parent reference preserved for lineage)
 		// Pass initialStatus: "active" to ensure the child task's historyItem is created
@@ -4474,6 +4572,9 @@ Here is the project's README to help you get started:\n\n${mcpDetails.readmeCont
 		const child = await this.createTask(message, undefined, parent as any, {
 			initialTodos,
 			initialStatus: "active",
+			initialMode: mode,
+			executionContext,
+			preparedRoleSession: childSnapshot ?? null,
 		})
 
 		// 5) Persist parent delegation metadata

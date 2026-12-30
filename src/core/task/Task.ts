@@ -33,6 +33,7 @@ import {
 	type ToolProgressStatus,
 	type HistoryItem,
 	type SessionRuntimeConfig,
+	type RoleBindingMetadata, // kilocode_change
 	type SessionRuntimeModeBinding,
 	type CreateTaskOptions,
 	type ModelInfo,
@@ -182,7 +183,10 @@ const FORCED_CONTEXT_REDUCTION_PERCENT = 75 // Keep 75% of context (remove 25%) 
 const MAX_CHUTES_TERMINATED_RETRY_ATTEMPTS = 2 // Allow up to 2 retries (3 total attempts) before failing fast
 // kilocode_change end
 
+import { persistedRoleSession, roleBindingMetadata } from "../config/RoleProviderSession" // kilocode_change
+
 export interface TaskOptions extends CreateTaskOptions {
+	initialSessionRuntimeConfig?: SessionRuntimeConfig // kilocode_change
 	context: vscode.ExtensionContext // kilocode_change
 	provider: ClineProvider
 	apiConfiguration: ProviderSettings
@@ -527,6 +531,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		initialTodos,
 		workspacePath,
 		initialStatus,
+		initialSessionRuntimeConfig, // kilocode_change
 	}: TaskOptions) {
 		super()
 		this.context = context // kilocode_change
@@ -655,16 +660,18 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			this.refreshSessionRuntimeActiveMetadata()
 		} else {
 			const runtimeProfile = provider.getRuntimeProviderProfile?.()
-			const initialMode = runtimeProfile?.currentMode ?? defaultModeSlug
-			this.sessionRuntimeConfig = this.createSessionRuntimeConfig({
-				currentMode: initialMode,
-				apiConfigName: runtimeProfile?.currentApiConfigName,
-				apiConfiguration: this.apiConfiguration,
-				source: "new-session",
-			})
+			const initialMode = initialSessionRuntimeConfig?.currentMode ?? runtimeProfile?.currentMode ?? defaultModeSlug
+			this.sessionRuntimeConfig = initialSessionRuntimeConfig
+				? { ...structuredClone(initialSessionRuntimeConfig), sessionId: this.taskId, taskId: this.taskId }
+				: this.createSessionRuntimeConfig({
+					currentMode: initialMode,
+					apiConfigName: runtimeProfile?.currentApiConfigName,
+					apiConfiguration: this.apiConfiguration,
+					source: "new-session",
+				})
 			// New sessions are seeded from the provider/window runtime snapshot exactly once.
 			this._taskMode = initialMode
-			this._taskApiConfigName = runtimeProfile?.currentApiConfigName
+			this._taskApiConfigName = initialSessionRuntimeConfig?.activeApiConfigName ?? runtimeProfile?.currentApiConfigName
 			this.taskModeReady = Promise.resolve()
 			this.taskApiConfigReady = Promise.resolve()
 			TelemetryService.instance.captureTaskCreated(this.taskId)
@@ -676,7 +683,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			this._taskToolProtocol = resolveToolProtocol(this.apiConfiguration, modelInfo)
 			this.setSessionModeBinding({
 				mode: initialMode,
-				apiConfigName: runtimeProfile?.currentApiConfigName,
+				apiConfigName: this._taskApiConfigName,
 				apiConfiguration: this.apiConfiguration,
 				toolProtocol: this._taskToolProtocol,
 				source: "new-session",
@@ -840,6 +847,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	}
 
 	private cloneSessionRuntimeConfig(config: SessionRuntimeConfig): SessionRuntimeConfig {
+		if (config.version === 2) return structuredClone(config) // kilocode_change
 		const modeBindings = config.modeBindings ?? {}
 		return {
 			...config,
@@ -867,6 +875,11 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	}
 
 	public getSessionRuntimeConfig(): SessionRuntimeConfig {
+		return persistedRoleSession(this.getRuntimeSessionConfig())
+	}
+
+	// Runtime-only: do not serialize or export this credential-bearing copy.
+	public getRuntimeSessionConfig(): SessionRuntimeConfig {
 		this.refreshSessionRuntimeActiveMetadata()
 		return this.cloneSessionRuntimeConfig(this.sessionRuntimeConfig)
 	}
@@ -874,7 +887,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	public getCurrentSessionModeBinding(): SessionRuntimeModeBinding | undefined {
 		const currentMode = this.sessionRuntimeConfig.currentMode ?? this._taskMode ?? defaultModeSlug
 		const binding = this.sessionRuntimeConfig.modeBindings?.[currentMode]
-		return binding ? { ...binding, apiConfiguration: { ...binding.apiConfiguration } } : undefined
+		return binding ? (this.sessionRuntimeConfig.version === 2 ? structuredClone(binding) : { ...binding, apiConfiguration: { ...binding.apiConfiguration } }) : undefined
 	}
 
 	public getSessionApiConfiguration(): ProviderSettings {
@@ -889,9 +902,16 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		customCondensingPrompt?: string
 		toolProtocol?: ToolProtocol
 		source?: SessionRuntimeModeBinding["source"]
+		bindingMetadata?: RoleBindingMetadata // kilocode_change
 	}): SessionRuntimeConfig {
 		const toolProtocol = args.toolProtocol ?? this._taskToolProtocol ?? args.apiConfiguration.toolProtocol
 		const binding = this.createModeBinding({ ...args, toolProtocol })
+		if (this.sessionRuntimeConfig.version === 2) {
+			const prior = this.sessionRuntimeConfig.modeBindings?.[args.mode]
+			const sameProfile = prior?.apiConfigName === args.apiConfigName && prior?.provider === args.apiConfiguration.apiProvider
+			Object.assign(binding, sameProfile ? roleBindingMetadata(prior) : {}, args.bindingMetadata ?? {})
+			binding.apiConfiguration = structuredClone(binding.apiConfiguration)
+		}
 		this.sessionRuntimeConfig = {
 			...this.sessionRuntimeConfig,
 			currentMode: args.mode,
@@ -2206,6 +2226,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	}
 
 	public async condenseContext(): Promise<void> {
+		this.ensureRoleInferenceAllowed() // kilocode_change
 		// CRITICAL: Flush any pending tool results before condensing
 		// to ensure tool_use/tool_result pairs are complete in history
 		await this.flushPendingToolResultsToHistory()
@@ -4865,6 +4886,15 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	// kilocode_change end
 
 	// kilocode_change start
+	// kilocode_change start: blocked role assignments never issue an inference request.
+	private ensureRoleInferenceAllowed(): void {
+		const active = this.getCurrentSessionModeBinding()
+		if (this.sessionRuntimeConfig.version === 2 && active?.blocked) {
+			throw new Error(active.diagnostic ?? "Role configuration is blocked")
+		}
+	}
+	// kilocode_change end
+
 	public async *attemptApiRequest(
 		retryAttempt: number = 0,
 		options: {
@@ -4874,6 +4904,8 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		} = {},
 	): ApiStream {
 		// kilocode_change end
+		this.ensureRoleInferenceAllowed() // kilocode_change
+		const requestHandler = this.api // kilocode_change
 		const state = await this.providerRef.deref()?.getState()
 		const apiConfiguration = this.getSessionApiConfiguration()
 		const condensingSettings = await this.ensureSessionCondensingSettings()
@@ -5231,7 +5263,11 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		// kilocode_change end
 
 		// The provider accepts reasoning items alongside standard messages; cast to the expected parameter type.
-		const stream = this.api.createMessage(
+		// kilocode_change start: do not dispatch a prepared request after a role/profile change.
+		this.ensureRoleInferenceAllowed()
+		if (this.api !== requestHandler) throw new Error("Role or provider changed before request dispatch")
+		// kilocode_change end
+		const stream = requestHandler.createMessage(
 			systemPrompt,
 			cleanConversationHistory as unknown as Anthropic.Messages.MessageParam[],
 			this.apiConfiguration.apiProvider === "qwen-subscription" ? { ...metadata, signal: abortSignal } : metadata, // kilocode_change
