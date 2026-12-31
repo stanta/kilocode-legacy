@@ -6,6 +6,7 @@ import {
 	modeConfigSchema,
 	type ExecutionContext,
 	type ModeConfig,
+	type ModelRecord,
 	type ProviderSettings,
 	type RoleBindingMetadata,
 	type SessionRuntimeConfig,
@@ -27,19 +28,31 @@ type Options = {
 	explicitStart?: Profile
 	allowed: (settings: ProviderSettings) => boolean
 	freeModel: (settings: ProviderSettings) => Promise<string | undefined>
+	/** Optional catalog lookup used only when defaultFreeModel is unavailable. */
+	freeCatalog?: (settings: ProviderSettings) => Promise<string | undefined>
 	warn: (message: string) => void
 }
 
 export function hasRoleDefaults(files: Files): boolean {
-	return [files.global, files.project].some((file) => file.status === "invalid" || (file.status === "valid" && file.block !== undefined))
+	return [files.global, files.project].some(
+		(file) =>
+			file.status === "invalid" ||
+			file.status === "unreadable" ||
+			(file.status === "valid" && file.block !== undefined),
+	)
 }
 
 function record(value: unknown): Record<string, unknown> | undefined {
-	return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined
+	return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined
 }
 
 // Lowest precedence first. Existing organization modes cannot be overridden by file definitions.
-export function resolveContextModes(files: Files, context: ExecutionContext, existing: ModeConfig[], warn: Options["warn"]): ModeConfig[] {
+export function resolveContextModes(
+	files: Files,
+	context: ExecutionContext,
+	existing: ModeConfig[],
+	warn: Options["warn"],
+): ModeConfig[] {
 	const modes = new Map(existing.map((mode) => [mode.slug, structuredClone(mode)]))
 	for (const current of context === "dialogs" ? ["dialogs"] : ["dialogs", context]) {
 		for (const scope of ["global", "project"] as const) {
@@ -93,22 +106,42 @@ export function roleBindingMetadata(binding: SessionRuntimeModeBinding | undefin
 	}
 }
 
+/** A model is confirmed free only by explicit metadata or zero input/output pricing. */
+export function selectConfirmedFreeModel(models: ModelRecord): string | undefined {
+	for (const [id, info] of Object.entries(models)) {
+		if (info.deprecated || info.supportsNativeTools === false) continue
+		if (info.isFree === true || (info.inputPrice === 0 && info.outputPrice === 0)) {
+			return id
+		}
+	}
+	return undefined
+}
+
 // Never use the ordinary defaultModel as a free fallback.
 export async function resolveFreeRoleProfile(
 	profiles: RoleProfileSource,
 	freeModel: Options["freeModel"],
 	allowed: Options["allowed"],
+	freeCatalog?: Options["freeCatalog"],
 ): Promise<Profile | undefined> {
 	try {
-		const candidates = (await profiles.listConfig()).filter((p) => p.apiProvider === "kilocode" && p.profileType !== "autocomplete")
-		const preferred = candidates.find((p) => p.name === "default") ?? (candidates.length === 1 ? candidates[0] : undefined)
-		const profile = preferred ? await profiles.resolveProfile({ id: preferred.id }) : undefined
+		const candidates = (await profiles.listConfig()).filter(
+			(p) => p.apiProvider === "kilocode" && p.profileType !== "autocomplete",
+		)
+		const preferred =
+			candidates.find((p) => p.name === "default") ?? (candidates.length === 1 ? candidates[0] : undefined)
+		const profile = preferred
+			? await profiles.resolveProfile(preferred.id ? { id: preferred.id } : { name: preferred.name })
+			: undefined
 		const settings: ProviderSettings = { apiProvider: "kilocode" }
 		if (profile?.apiProvider === "kilocode") {
 			settings.kilocodeToken = profile.kilocodeToken
 			settings.kilocodeOrganizationId = profile.kilocodeOrganizationId
 		}
-		const model = await freeModel(settings)
+		let model = await freeModel(settings)
+		if (!model?.trim() && freeCatalog) {
+			model = await freeCatalog(settings)
+		}
 		if (!model?.trim()) return undefined
 		settings.kilocodeModel = model
 		if (!allowed(settings)) return undefined
@@ -122,11 +155,20 @@ export async function resolveFreeRoleProfile(
 export async function prepareRoleSession(options: Options): Promise<SessionRuntimeConfig | undefined> {
 	if (!hasRoleDefaults(options.files)) return undefined
 	const entries = await options.profiles.listConfig()
-	const profiles = { listConfig: async () => entries, resolveProfile: options.profiles.resolveProfile.bind(options.profiles) }
+	const profiles = {
+		listConfig: async () => entries,
+		resolveProfile: options.profiles.resolveProfile.bind(options.profiles),
+	}
 	const customModes = resolveContextModes(options.files, options.context, options.customModes, options.warn)
 	const roles = new Set([...DEFAULT_MODES.map((m) => m.slug), ...customModes.map((m) => m.slug)])
 	if (!roles.has(options.mode)) throw new Error(`Unknown role: ${options.mode}`)
-	const base = { ...options.base, id: options.base.id ?? entries.find((p) => p.name === options.base.name && p.apiProvider === options.base.settings.apiProvider)?.id }
+	const base = {
+		...options.base,
+		id:
+			options.base.id ??
+			entries.find((p) => p.name === options.base.name && p.apiProvider === options.base.settings.apiProvider)
+				?.id,
+	}
 	const baseBinding = binding(options.mode, base)
 	let fallback: Promise<Profile | undefined> | undefined
 	const modeBindings: Record<string, SessionRuntimeModeBinding> = Object.create(null)
@@ -140,7 +182,11 @@ export async function prepareRoleSession(options: Options): Promise<SessionRunti
 		}
 		const result = await resolveRoleAssignment(selection, profiles)
 		if (result.status === "resolved" && options.allowed(result.settings)) {
-			modeBindings[mode] = binding(mode, { name: result.profileName, id: result.profileId, settings: result.settings }, { assignmentSource: result.source })
+			modeBindings[mode] = binding(
+				mode,
+				{ name: result.profileName, id: result.profileId, settings: result.settings },
+				{ assignmentSource: result.source },
+			)
 			continue
 		}
 		if (result.status === "missing") {
@@ -150,7 +196,8 @@ export async function prepareRoleSession(options: Options): Promise<SessionRunti
 					const id = await options.profiles.getModeConfigId(mode)
 					if (id) {
 						const { name, id: profileId, ...settings } = await profiles.resolveProfile({ id })
-						if (settings.apiProvider && settings.profileType !== "autocomplete") profile = { name, id: profileId ?? id, settings }
+						if (settings.apiProvider && settings.profileType !== "autocomplete")
+							profile = { name, id: profileId ?? id, settings }
 					}
 				} catch {
 					options.warn(`Cannot resolve existing profile for role ${mode}; using session default`)
@@ -162,11 +209,13 @@ export async function prepareRoleSession(options: Options): Promise<SessionRunti
 			}
 		}
 		const reason = result.status === "invalid" ? result.reason : "Provider/model is not allowed"
-		fallback ??= resolveFreeRoleProfile(profiles, options.freeModel, options.allowed)
+		fallback ??= resolveFreeRoleProfile(profiles, options.freeModel, options.allowed, options.freeCatalog)
 		const free = await fallback
 		modeBindings[mode] = binding(mode, free ?? { name: "default", settings: { apiProvider: "kilocode" } }, {
 			assignmentSource: result.status === "missing" ? "legacy-default" : result.source,
-			diagnostic: free ? reason + "; using free model " + getModelId(free.settings) : reason + "; no confirmed free model is available",
+			diagnostic: free
+				? reason + "; using free model " + getModelId(free.settings)
+				: reason + "; no confirmed free model is available",
 			blocked: !free,
 		})
 	}
@@ -188,13 +237,20 @@ export async function prepareRoleSession(options: Options): Promise<SessionRunti
 }
 
 function isCredential(key: string): boolean {
-	return isSecretStateKey(key) || /(?:apiKey|secretKey|token|password|credentials|serviceKey|headers)$/i.test(key) ||
+	return (
+		isSecretStateKey(key) ||
+		/(?:apiKey|secretKey|token|password|credentials|serviceKey|headers)$/i.test(key) ||
 		["awsAccessKey", "fakeAi"].includes(key)
+	)
 }
 
 function hasSecretValue(value: unknown): boolean {
-	return value !== undefined && value !== null && value !== "" &&
+	return (
+		value !== undefined &&
+		value !== null &&
+		value !== "" &&
 		(typeof value !== "object" || Object.keys(value).length > 0)
+	)
 }
 
 function redactBinding(input: SessionRuntimeModeBinding): SessionRuntimeModeBinding {
@@ -211,7 +267,9 @@ function redactBinding(input: SessionRuntimeModeBinding): SessionRuntimeModeBind
 					result.diagnostic = "Saved endpoint contains private connection parameters; select a profile again"
 					continue
 				}
-			} catch { /* Non-URL endpoint values are validated by the provider. */ }
+			} catch {
+				/* Non-URL endpoint values are validated by the provider. */
+			}
 		}
 		if (isCredential(key)) {
 			if (hasSecretValue(value)) credentials.add(key)
@@ -227,13 +285,18 @@ export function persistedRoleSession(config: SessionRuntimeConfig): SessionRunti
 	if (config.version !== 2) return config
 	return {
 		...structuredClone(config),
-		modeBindings: Object.fromEntries(Object.entries(config.modeBindings ?? {}).map(([mode, value]) => [mode, redactBinding(value)])),
+		modeBindings: Object.fromEntries(
+			Object.entries(config.modeBindings ?? {}).map(([mode, value]) => [mode, redactBinding(value)]),
+		),
 		baseBinding: config.baseBinding ? redactBinding(config.baseBinding) : undefined,
 	}
 }
 
 /** Reattach only credentials from the saved profile; never replace the model or model parameters. */
-export async function hydrateRoleBinding(input: SessionRuntimeModeBinding, profiles: RoleProfileSource): Promise<SessionRuntimeModeBinding> {
+export async function hydrateRoleBinding(
+	input: SessionRuntimeModeBinding,
+	profiles: RoleProfileSource,
+): Promise<SessionRuntimeModeBinding> {
 	const result = redactBinding(input)
 	if (result.blocked || !result.credentialKeys?.length) return result
 	try {
@@ -254,15 +317,26 @@ export async function hydrateRoleBinding(input: SessionRuntimeModeBinding, profi
 		}
 		return result
 	} catch {
-		return { ...result, blocked: true, diagnostic: "Saved profile credentials are unavailable or the connection changed; select a profile again" }
+		return {
+			...result,
+			blocked: true,
+			diagnostic: "Saved profile credentials are unavailable or the connection changed; select a profile again",
+		}
 	}
 }
 
-export async function hydrateRoleSession(config: SessionRuntimeConfig, profiles: RoleProfileSource): Promise<SessionRuntimeConfig> {
+export async function hydrateRoleSession(
+	config: SessionRuntimeConfig,
+	profiles: RoleProfileSource,
+): Promise<SessionRuntimeConfig> {
 	if (config.version !== 2) return config
-	const modeBindings = Object.fromEntries(await Promise.all(
-		Object.entries(config.modeBindings ?? {}).map(async ([mode, value]) => [mode, await hydrateRoleBinding(value, profiles)] as const),
-	))
+	const modeBindings = Object.fromEntries(
+		await Promise.all(
+			Object.entries(config.modeBindings ?? {}).map(
+				async ([mode, value]) => [mode, await hydrateRoleBinding(value, profiles)] as const,
+			),
+		),
+	)
 	return {
 		...structuredClone(config),
 		modeBindings,

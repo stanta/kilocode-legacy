@@ -164,6 +164,7 @@ export type RoleDefaultsFile =
 	| { status: "missing" }
 	| { status: "valid"; block: unknown; path: string }
 	| { status: "invalid"; path: string }
+	| { status: "unreadable"; path: string }
 
 export async function readRoleDefaultsFile(paths: string[]): Promise<RoleDefaultsFile> {
 	for (const file of paths) {
@@ -172,7 +173,7 @@ export async function readRoleDefaultsFile(paths: string[]): Promise<RoleDefault
 			content = await fs.readFile(file, "utf8")
 		} catch (error) {
 			if ((error as NodeJS.ErrnoException).code === "ENOENT") continue
-			return { status: "invalid", path: file }
+			return { status: "unreadable", path: file }
 		}
 		try {
 			const root: unknown = JSON.parse(content)

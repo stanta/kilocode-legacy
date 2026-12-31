@@ -660,34 +660,43 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			this.refreshSessionRuntimeActiveMetadata()
 		} else {
 			const runtimeProfile = provider.getRuntimeProviderProfile?.()
-			const initialMode = initialSessionRuntimeConfig?.currentMode ?? runtimeProfile?.currentMode ?? defaultModeSlug
+			const initialMode =
+				initialSessionRuntimeConfig?.currentMode ?? runtimeProfile?.currentMode ?? defaultModeSlug
+			const preparedBinding = initialSessionRuntimeConfig?.modeBindings?.[initialMode]
 			this.sessionRuntimeConfig = initialSessionRuntimeConfig
 				? { ...structuredClone(initialSessionRuntimeConfig), sessionId: this.taskId, taskId: this.taskId }
 				: this.createSessionRuntimeConfig({
-					currentMode: initialMode,
-					apiConfigName: runtimeProfile?.currentApiConfigName,
-					apiConfiguration: this.apiConfiguration,
-					source: "new-session",
-				})
+						currentMode: initialMode,
+						apiConfigName: runtimeProfile?.currentApiConfigName,
+						apiConfiguration: this.apiConfiguration,
+						source: "new-session",
+					})
 			// New sessions are seeded from the provider/window runtime snapshot exactly once.
 			this._taskMode = initialMode
-			this._taskApiConfigName = initialSessionRuntimeConfig?.activeApiConfigName ?? runtimeProfile?.currentApiConfigName
+			this._taskApiConfigName =
+				preparedBinding?.apiConfigName ??
+				initialSessionRuntimeConfig?.activeApiConfigName ??
+				runtimeProfile?.currentApiConfigName
 			this.taskModeReady = Promise.resolve()
 			this.taskApiConfigReady = Promise.resolve()
 			TelemetryService.instance.captureTaskCreated(this.taskId)
 
 			// For new tasks, resolve and lock the tool protocol immediately.
 			// This ensures the task will continue using this protocol even if
-			// user settings change.
+			// user settings change. A prepared v2 snapshot already owns its
+			// binding metadata and must not be overwritten here.
 			const modelInfo = this.api.getModel().info
-			this._taskToolProtocol = resolveToolProtocol(this.apiConfiguration, modelInfo)
-			this.setSessionModeBinding({
-				mode: initialMode,
-				apiConfigName: this._taskApiConfigName,
-				apiConfiguration: this.apiConfiguration,
-				toolProtocol: this._taskToolProtocol,
-				source: "new-session",
-			})
+			this._taskToolProtocol =
+				preparedBinding?.toolProtocol ?? resolveToolProtocol(this.apiConfiguration, modelInfo)
+			if (!initialSessionRuntimeConfig) {
+				this.setSessionModeBinding({
+					mode: initialMode,
+					apiConfigName: this._taskApiConfigName,
+					apiConfiguration: this.apiConfiguration,
+					toolProtocol: this._taskToolProtocol,
+					source: "new-session",
+				})
+			}
 		}
 
 		// Initialize the assistant message parser based on the locked tool protocol.
@@ -868,7 +877,9 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			currentMode,
 			activeApiConfigName: binding?.apiConfigName,
 			activeProvider: binding?.apiConfiguration.apiProvider,
-			activeModelId: binding ? getModelId(binding.apiConfiguration) ?? binding.apiConfiguration.vsCodeLmModelSelector?.id : undefined,
+			activeModelId: binding
+				? (getModelId(binding.apiConfiguration) ?? binding.apiConfiguration.vsCodeLmModelSelector?.id)
+				: undefined,
 			toolProtocol: binding?.toolProtocol ?? this._taskToolProtocol,
 			updatedAt: Date.now(),
 		}
@@ -887,7 +898,11 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	public getCurrentSessionModeBinding(): SessionRuntimeModeBinding | undefined {
 		const currentMode = this.sessionRuntimeConfig.currentMode ?? this._taskMode ?? defaultModeSlug
 		const binding = this.sessionRuntimeConfig.modeBindings?.[currentMode]
-		return binding ? (this.sessionRuntimeConfig.version === 2 ? structuredClone(binding) : { ...binding, apiConfiguration: { ...binding.apiConfiguration } }) : undefined
+		return binding
+			? this.sessionRuntimeConfig.version === 2
+				? structuredClone(binding)
+				: { ...binding, apiConfiguration: { ...binding.apiConfiguration } }
+			: undefined
 	}
 
 	public getSessionApiConfiguration(): ProviderSettings {
@@ -908,7 +923,8 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		const binding = this.createModeBinding({ ...args, toolProtocol })
 		if (this.sessionRuntimeConfig.version === 2) {
 			const prior = this.sessionRuntimeConfig.modeBindings?.[args.mode]
-			const sameProfile = prior?.apiConfigName === args.apiConfigName && prior?.provider === args.apiConfiguration.apiProvider
+			const sameProfile =
+				prior?.apiConfigName === args.apiConfigName && prior?.provider === args.apiConfiguration.apiProvider
 			Object.assign(binding, sameProfile ? roleBindingMetadata(prior) : {}, args.bindingMetadata ?? {})
 			binding.apiConfiguration = structuredClone(binding.apiConfiguration)
 		}

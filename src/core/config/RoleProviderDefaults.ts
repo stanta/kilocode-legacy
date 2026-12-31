@@ -27,16 +27,21 @@ function own(value: Record<string, unknown>, key: string): unknown {
 	return Object.prototype.hasOwnProperty.call(value, key) ? value[key] : undefined
 }
 
-function selectLayer(file: RoleDefaultsFile, context: ExecutionContext, role: string, scope: Scope): AssignmentSelection {
+function selectLayer(
+	file: RoleDefaultsFile,
+	context: ExecutionContext,
+	role: string,
+	scope: Scope,
+): AssignmentSelection {
 	const source = `${scope}.${context}.${role}`
 	const invalid = (reason: string): AssignmentSelection => ({ status: "invalid", source, reason })
 	if (file.status === "missing") return { status: "missing" }
-	if (file.status === "invalid") return invalid("Cannot read configuration: " + file.path)
+	if (file.status === "unreadable") return invalid("Cannot read configuration: " + file.path)
+	if (file.status === "invalid") return invalid("Invalid configuration: " + file.path)
 	if (file.block === undefined) return { status: "missing" }
 	if (!isRecord(file.block)) return invalid("Invalid default-providers-models block")
-	if (Object.keys(file.block).some((key) => !["dialogs", "cli", "agents"].includes(key))) {
-		return invalid("Unknown execution context")
-	}
+	// Validate only the selected context. A malformed agents section must not
+	// invalidate a valid dialogs assignment in the same file.
 	const section = own(file.block, context)
 	if (section === undefined) return { status: "missing" }
 	if (!isRecord(section)) return invalid("Invalid execution context")
@@ -51,7 +56,10 @@ function selectLayer(file: RoleDefaultsFile, context: ExecutionContext, role: st
 	const parsed = roleProviderAssignmentSchema.safeParse(value)
 	if (!parsed.success) {
 		// Avoid echoing raw values: malformed input may contain credentials.
-		return invalid("Invalid assignment fields: " + parsed.error.issues.map((issue) => issue.path.join(".") || "assignment").join(", "))
+		return invalid(
+			"Invalid assignment fields: " +
+				parsed.error.issues.map((issue) => issue.path.join(".") || "assignment").join(", "),
+		)
 	}
 	return { status: "valid", source, assignment: parsed.data }
 }
@@ -69,7 +77,7 @@ export function selectRoleAssignment(files: Files, context: ExecutionContext, ro
 
 export interface RoleProfileSource {
 	listConfig(): Promise<ProviderSettingsEntry[]>
-	resolveProfile(args: { id: string }): Promise<ProviderSettings & { id?: string; name: string }>
+	resolveProfile(args: { id: string } | { name: string }): Promise<ProviderSettings & { id?: string; name: string }>
 }
 
 export type ResolvedRoleAssignment =
@@ -92,23 +100,40 @@ export async function resolveRoleAssignment(
 				(assignment.provideer_profile === undefined || profile.name === assignment.provideer_profile),
 		)
 		if (candidates.length !== 1) {
-			return invalid(candidates.length ? "Multiple profiles; specify provideer_profile" : "No matching chat profile")
+			return invalid(
+				candidates.length ? "Multiple profiles; specify provideer_profile" : "No matching chat profile",
+			)
 		}
 		const candidate = candidates[0]
-		const { name, id, ...settings } = await profiles.resolveProfile({ id: candidate.id })
+		const { name, id, ...settings } = await profiles.resolveProfile(
+			candidate.id ? { id: candidate.id } : { name: candidate.name },
+		)
 		if (settings.apiProvider !== assignment.provider || settings.profileType === "autocomplete") {
 			return invalid("Profile provider or type does not match assignment")
 		}
 		const supported = MODELS_BY_PROVIDER[assignment.provider as keyof typeof MODELS_BY_PROVIDER]?.models
-		if (supported?.length && !isDynamicProvider(assignment.provider) && !isLocalProvider(assignment.provider) &&
-			assignment.provider !== "vscode-lm" && !supported.includes(assignment.model)) {
+		if (
+			supported?.length &&
+			!isDynamicProvider(assignment.provider) &&
+			!isLocalProvider(assignment.provider) &&
+			assignment.provider !== "vscode-lm" &&
+			!supported.includes(assignment.model)
+		) {
 			return invalid("Model is not supported by this provider")
 		}
 		if (assignment.provider === "vscode-lm") {
-			if (settings.vsCodeLmModelSelector?.id !== assignment.model) return invalid("VS Code LM requires an exact saved model selector")
-			return { status: "resolved", source, profileId: id ?? candidate.id, profileName: name, settings: { ...structuredClone(settings), ...assignment.model_config } }
+			if (settings.vsCodeLmModelSelector?.id !== assignment.model)
+				return invalid("VS Code LM requires an exact saved model selector")
+			return {
+				status: "resolved",
+				source,
+				profileId: id ?? candidate.id,
+				profileName: name,
+				settings: { ...structuredClone(settings), ...assignment.model_config },
+			}
 		}
-		if (assignment.provider === "virtual-quota-fallback") return invalid("Virtual quota profiles cannot guarantee a single model")
+		if (assignment.provider === "virtual-quota-fallback")
+			return invalid("Virtual quota profiles cannot guarantee a single model")
 		const override = withModelId(structuredClone(settings), assignment.model)
 		if (!override.ok) return invalid("Provider does not support requested model override")
 		return {
