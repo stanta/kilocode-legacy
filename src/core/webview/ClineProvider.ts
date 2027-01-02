@@ -202,7 +202,9 @@ export class ClineProvider
 	private static readonly PENDING_OPERATION_TIMEOUT_MS = 30000 // 30 seconds
 	// kilocode_change start: each provider/window owns its active chat runtime selection
 	private runtimeProviderProfile?: RuntimeProviderProfileSnapshot
-	private modeSwitchRevision = 0 // kilocode_change
+	// kilocode_change start: serialize session runtime transactions; late operations are rejected, not applied.
+	private modeSwitchChain: Promise<unknown> = Promise.resolve()
+	// kilocode_change end
 	private workspaceRestoreUnsubscribe?: () => void
 	private staleWorkspaceRestore?: { sourceTaskId: string; commitHash: string; acknowledged: boolean }
 	// kilocode_change end
@@ -436,10 +438,21 @@ export class ClineProvider
 	private async applyRuntimeProviderProfile(
 		name: string,
 		providerSettings: ProviderSettings,
-		options: { persistTaskHistory?: boolean; forceRebuild?: boolean; profileId?: string } = {},
+		options: {
+			persistTaskHistory?: boolean
+			forceRebuild?: boolean
+			profileId?: string
+			throwOnPersistFailure?: boolean // kilocode_change
+		} = {},
 	): Promise<void> {
-		this.setRuntimeProviderProfile(name, providerSettings)
+		// kilocode_change start: keep prior runtime state so a failed history write can roll back.
 		const task = this.getCurrentTask()
+		const previousTaskSnapshot = task
+			? (task.getRuntimeSessionConfig?.() ?? this.getTaskSessionRuntimeConfig(task))
+			: undefined
+		const previousRuntime = this.getRuntimeProviderProfile()
+		// kilocode_change end
+		this.setRuntimeProviderProfile(name, providerSettings)
 		if (task) {
 			const mode = await this.getTaskRuntimeMode(task)
 			this.setTaskSessionModeBinding(task, {
@@ -462,7 +475,28 @@ export class ClineProvider
 		this.updateTaskApiHandlerIfNeeded(providerSettings, { forceRebuild: options.forceRebuild ?? true })
 
 		if (options.persistTaskHistory ?? true) {
-			await this.persistStickyProviderProfileToCurrentTask(name)
+			try {
+				await this.persistStickyProviderProfileToCurrentTask(name)
+			} catch (error) {
+				// kilocode_change start: roll the session back so runtime and history stay consistent.
+				this.log(
+					`Failed to persist provider profile switch for task ${task?.taskId}: ${
+						error instanceof Error ? error.message : String(error)
+					}`,
+				)
+				// Real Tasks support atomic restore; legacy task doubles keep the historical
+				// non-throwing profile-switch semantics. // kilocode_change
+				if (task && previousTaskSnapshot && typeof task.restoreSessionRuntimeConfig === "function") {
+					this.restoreTaskSessionRuntime(task, previousTaskSnapshot)
+					this.setRuntimeProviderProfile(
+						previousRuntime.currentApiConfigName,
+						previousRuntime.apiConfiguration,
+						previousRuntime.currentMode,
+					)
+				}
+				if (options.throwOnPersistFailure) throw error
+				// kilocode_change end
+			}
 		}
 
 		await this.postStateToWebview()
@@ -1337,6 +1371,15 @@ export class ClineProvider
 		options?: { startTask?: boolean },
 	) {
 		// kilocode_change start: restore credential references, never recompute JSON defaults.
+		const snapshotVersion = (historyItem.sessionRuntimeConfig as { version?: number } | undefined)?.version
+		if (snapshotVersion !== undefined && snapshotVersion !== 1 && snapshotVersion !== 2) {
+			// A snapshot from a newer schema cannot be interpreted safely; treat it as legacy so
+			// the session still opens with honestly-restored legacy fields instead of partial data.
+			this.log(
+				`Ignoring session runtime snapshot from unsupported version ${snapshotVersion} for task ${historyItem.id}; restoring legacy fields only.`,
+			)
+			historyItem = { ...historyItem, sessionRuntimeConfig: undefined }
+		}
 		if (historyItem.sessionRuntimeConfig?.version === 2) {
 			historyItem = {
 				...historyItem,
@@ -1376,7 +1419,11 @@ export class ClineProvider
 			const effectiveMode = modeExists ? restoredMode : defaultModeSlug
 			this.setRuntimeMode(effectiveMode)
 
-			const sessionBinding = historyItem.sessionRuntimeConfig?.modeBindings?.[effectiveMode]
+			const sessionBinding =
+				historyItem.sessionRuntimeConfig?.modeBindings?.[effectiveMode] ??
+				(historyItem.sessionRuntimeConfig?.version === 2
+					? historyItem.sessionRuntimeConfig.baseBinding
+					: undefined)
 			if (sessionBinding) {
 				this.warnRoleBinding(sessionBinding)
 				this.setRuntimeProviderProfile(
@@ -1391,7 +1438,9 @@ export class ClineProvider
 			// Load the saved API config for the restored mode if it exists.
 			// Skip mode-based profile activation if historyItem.apiConfigName exists,
 			// since the task's specific provider profile will override it anyway.
-			if (!historyItem.apiConfigName && !sessionBinding) {
+			// v2 sessions never re-resolve profiles from global mode config; their binding (or the
+			// session base fallback above) is the complete source. // kilocode_change
+			if (!historyItem.apiConfigName && !sessionBinding && historyItem.sessionRuntimeConfig?.version !== 2) {
 				const savedConfigId = await this.providerSettingsManager.getModeConfigId(effectiveMode as Mode)
 				const listApiConfig = await this.refreshGlobalProviderProfileMetadata()
 
@@ -1441,8 +1490,9 @@ export class ClineProvider
 		// specific provider profile takes precedence over mode defaults.
 		if (
 			historyItem.apiConfigName &&
+			historyItem.sessionRuntimeConfig?.version !== 2 && // v2 restores purely from its snapshot // kilocode_change
 			!historyItem.sessionRuntimeConfig?.modeBindings?.[
-				historyItem.sessionRuntimeConfig.currentMode ?? historyItem.mode ?? defaultModeSlug
+				historyItem.sessionRuntimeConfig?.currentMode ?? historyItem.mode ?? defaultModeSlug
 			]
 		) {
 			const listApiConfig = await this.refreshGlobalProviderProfileMetadata()
@@ -1847,16 +1897,56 @@ export class ClineProvider
 	 * Handle switching to a new mode, including updating the associated API configuration
 	 * @param newMode The mode to switch to
 	 */
+	private getModeSwitchChain(): Promise<unknown> {
+		// Field initializers can be absent on prototype-rehydrated or partially mocked providers.
+		if (!this.modeSwitchChain) {
+			this.modeSwitchChain = Promise.resolve()
+		}
+		return this.modeSwitchChain
+	}
+
 	public async handleModeSwitch(newMode: Mode, options?: { reviewScope?: "uncommitted" | "branch" }) {
-		const revision = ++this.modeSwitchRevision
-		const task = this.getCurrentTask()
-		const listApiConfig = await this.refreshGlobalProviderProfileMetadata()
-		let nextApiConfigName = this.getRuntimeProviderProfile().currentApiConfigName
-		let nextProviderSettings = this.getRuntimeProviderProfile().apiConfiguration
+		// Capture the session at request time: a queued switch may finish only after the active
+		// task changed, and must then update its own session without touching the new one.
+		const targetTask = this.getCurrentTask()
+		const chain = this.getModeSwitchChain()
+		const operation = chain.then(
+			() => this.applyModeSwitch(newMode, targetTask),
+			() => this.applyModeSwitch(newMode, targetTask),
+		)
+		this.modeSwitchChain = operation.catch(() => {})
+		await operation
+
+		// kilocode_change start: Review mode scope selection
+		if (newMode === "review") {
+			if (options?.reviewScope) {
+				// Skip the scope dialog and start review directly with the specified scope
+				await this.handleReviewScopeSelected(options.reviewScope)
+			} else {
+				await this.triggerReviewScopeSelection()
+			}
+		}
+		// kilocode_change end
+	}
+
+	// kilocode_change start: apply a mode switch as one transaction (persist first, then commit).
+	private async applyModeSwitch(newMode: Mode, task?: Task): Promise<void> {
+		// Rollback needs the credential-bearing runtime copy, never the redacted persisted view.
+		const previousTaskSnapshot = task
+			? (task.getRuntimeSessionConfig?.() ?? this.getTaskSessionRuntimeConfig(task))
+			: undefined
+		const previousRuntime = this.getRuntimeProviderProfile()
+		let nextApiConfigName = previousRuntime.currentApiConfigName
+		let nextProviderSettings = previousRuntime.apiConfiguration
 
 		const taskSessionRuntimeConfig = task
 			? (task.getRuntimeSessionConfig?.() ?? this.getTaskSessionRuntimeConfig(task))
 			: undefined
+		// v2 sessions switch from their own frozen snapshot only: no global profile metadata reads.
+		let listApiConfig: ProviderSettingsEntry[] = []
+		if (taskSessionRuntimeConfig?.version !== 2) {
+			listApiConfig = await this.refreshGlobalProviderProfileMetadata()
+		}
 		let existingBinding = taskSessionRuntimeConfig?.modeBindings?.[newMode]
 		if (taskSessionRuntimeConfig?.version === 2) {
 			const state = await this.getState()
@@ -1902,9 +1992,6 @@ export class ClineProvider
 			}
 		}
 
-		if (revision !== this.modeSwitchRevision || task !== this.getCurrentTask()) {
-			throw new Error("Mode switch superseded by a newer task or role")
-		}
 		if (task) {
 			TelemetryService.instance.captureModeSwitch(task.taskId, newMode)
 			this.setTaskSessionModeBinding(task, {
@@ -1919,11 +2006,9 @@ export class ClineProvider
 				bindingMetadata:
 					taskSessionRuntimeConfig?.version === 2 ? roleBindingMetadata(existingBinding) : undefined,
 			})
-			this.setRuntimeProviderProfile(nextApiConfigName, nextProviderSettings, newMode)
-			this.updateTaskApiHandlerIfNeeded(nextProviderSettings, { forceRebuild: true })
 
 			try {
-				// Update the task history with the new mode first.
+				// Persist before committing: a failed write must not leave a divergent session.
 				const history = this.getGlobalState("taskHistory") ?? []
 				const taskHistoryItem = history.find((item) => item.id === task.taskId)
 
@@ -1936,36 +2021,73 @@ export class ClineProvider
 					})
 				}
 			} catch (error) {
-				// If persistence fails, log the error but don't update the in-memory state.
+				if (previousTaskSnapshot) this.restoreTaskSessionRuntime(task, previousTaskSnapshot)
+				if (task === this.getCurrentTask()) {
+					this.setRuntimeProviderProfile(
+						previousRuntime.currentApiConfigName,
+						previousRuntime.apiConfiguration,
+						previousRuntime.currentMode,
+					)
+				}
 				this.log(
 					`Failed to persist mode switch for task ${task.taskId}: ${error instanceof Error ? error.message : String(error)}`,
 				)
+				throw error
+			}
 
-				// Optionally, we could emit an event to notify about the failure.
-				// This ensures the in-memory state remains consistent with persisted state.
+			// Commit window-level state only while this session is still the active task; a
+			// backgrounded session keeps its updated binding without hijacking the window.
+			try {
+				if (task === this.getCurrentTask()) {
+					this.setRuntimeProviderProfile(nextApiConfigName, nextProviderSettings, newMode)
+					this.updateTaskApiHandlerIfNeeded(nextProviderSettings, { forceRebuild: true })
+				}
+
+				task.emit(RooCodeEventName.TaskModeSwitched, task.taskId, newMode)
+				if (existingBinding && taskSessionRuntimeConfig?.version === 2) this.warnRoleBinding(existingBinding)
+				if (task === this.getCurrentTask()) {
+					this.emit(RooCodeEventName.ModeChanged, newMode)
+				}
+			} catch (error) {
+				// A failed commit (e.g. an event listener throwing) must not leave the task in
+				// the new role while persistence still points at the previous one. // kilocode_change
+				if (previousTaskSnapshot) this.restoreTaskSessionRuntime(task, previousTaskSnapshot)
+				if (task === this.getCurrentTask()) {
+					this.setRuntimeProviderProfile(
+						previousRuntime.currentApiConfigName,
+						previousRuntime.apiConfiguration,
+						previousRuntime.currentMode,
+					)
+				}
 				throw error
 			}
 		} else {
 			this.setRuntimeProviderProfile(nextApiConfigName, nextProviderSettings, newMode)
+			if (existingBinding && taskSessionRuntimeConfig?.version === 2) this.warnRoleBinding(existingBinding)
+			this.emit(RooCodeEventName.ModeChanged, newMode)
 		}
-
-		if (task) task.emit(RooCodeEventName.TaskModeSwitched, task.taskId, newMode)
-		if (existingBinding && taskSessionRuntimeConfig?.version === 2) this.warnRoleBinding(existingBinding)
-		this.emit(RooCodeEventName.ModeChanged, newMode)
 
 		await this.postStateToWebview()
-
-		// kilocode_change start: Review mode scope selection
-		if (newMode === "review") {
-			if (options?.reviewScope) {
-				// Skip the scope dialog and start review directly with the specified scope
-				await this.handleReviewScopeSelected(options.reviewScope)
-			} else {
-				await this.triggerReviewScopeSelection()
-			}
-		}
-		// kilocode_change end
 	}
+
+	private restoreTaskSessionRuntime(task: Task, snapshot: SessionRuntimeConfig): void {
+		const withRestore = task as Partial<Task>
+		if (typeof withRestore.restoreSessionRuntimeConfig === "function") {
+			withRestore.restoreSessionRuntimeConfig(structuredClone(snapshot))
+			return
+		}
+		// Tasks without the v2 restore helper still need their legacy fields rewound.
+		const mode = snapshot.currentMode ?? defaultModeSlug
+		const binding = snapshot.modeBindings?.[mode]
+		this.setTaskSessionModeBinding(task, {
+			mode,
+			apiConfigName: binding?.apiConfigName,
+			apiConfiguration: { ...(binding?.apiConfiguration ?? this.getRuntimeProviderProfile().apiConfiguration) },
+			toolProtocol: binding?.toolProtocol,
+			source: binding?.source ?? "fallback",
+		})
+	}
+	// kilocode_change end
 
 	// Provider Profile Management
 
@@ -2037,6 +2159,19 @@ export class ClineProvider
 
 	/** Chat controls may update the active role without saving the shared profile. */
 	public async updateSessionModelConfiguration(name: string, requested: ProviderSettings): Promise<boolean> {
+		// Serialize role-local manual edits with role switches so interleaved awaits cannot interleave commits.
+		const queued = this.getModeSwitchChain().then(
+			() => this.applySessionModelConfiguration(name, requested),
+			() => this.applySessionModelConfiguration(name, requested),
+		)
+		this.modeSwitchChain = queued.then(
+			() => undefined,
+			() => undefined,
+		)
+		return queued
+	}
+
+	private async applySessionModelConfiguration(name: string, requested: ProviderSettings): Promise<boolean> {
 		const task = this.getCurrentTask()
 		const session = task ? this.getTaskSessionRuntimeConfig(task) : undefined
 		if (!task || session?.version !== 2) return false
@@ -2063,7 +2198,11 @@ export class ClineProvider
 			throw new Error("The active role has changed")
 		if (!ProfileValidator.isProfileAllowed(next, organizationAllowList))
 			throw new OrganizationAllowListViolationError(t("common:errors.violated_organization_allowlist"))
-		await this.applyRuntimeProviderProfile(name, next, { profileId: active.profileId, persistTaskHistory: true })
+		await this.applyRuntimeProviderProfile(name, next, {
+			profileId: active.profileId,
+			persistTaskHistory: true,
+			throwOnPersistFailure: true,
+		})
 		return true
 	}
 
@@ -2153,28 +2292,20 @@ export class ClineProvider
 			return
 		}
 
-		try {
-			// Update in-memory state immediately so sticky behavior works even before the task has
-			// been persisted into taskHistory (it will be captured on the next save).
-			task.setTaskApiConfigName(apiConfigName)
+		// Update in-memory state immediately so sticky behavior works even before the task has
+		// been persisted into taskHistory (it will be captured on the next save).
+		task.setTaskApiConfigName(apiConfigName)
 
-			const history = this.getGlobalState("taskHistory") ?? []
-			const taskHistoryItem = history.find((item) => item.id === task.taskId)
+		const history = this.getGlobalState("taskHistory") ?? []
+		const taskHistoryItem = history.find((item) => item.id === task.taskId)
 
-			if (taskHistoryItem) {
-				await this.updateTaskHistory({
-					...taskHistoryItem,
-					apiConfigName,
-					sessionRuntimeConfig: task.getSessionRuntimeConfig(),
-				})
-			}
-		} catch (error) {
-			// If persistence fails, log the error but don't fail the profile switch.
-			this.log(
-				`Failed to persist provider profile switch for task ${task.taskId}: ${
-					error instanceof Error ? error.message : String(error)
-				}`,
-			)
+		if (taskHistoryItem) {
+			// A write failure propagates so applyRuntimeProviderProfile can roll the session back. // kilocode_change
+			await this.updateTaskHistory({
+				...taskHistoryItem,
+				apiConfigName,
+				sessionRuntimeConfig: task.getSessionRuntimeConfig(),
+			})
 		}
 	}
 
@@ -3457,7 +3588,8 @@ export class ClineProvider
 		if (item.sessionRuntimeConfig?.version === 2) {
 			item = { ...item, sessionRuntimeConfig: persistedRoleSession(item.sessionRuntimeConfig) }
 		}
-		const history = (this.getGlobalState("taskHistory") as HistoryItem[] | undefined) || []
+		// kilocode_change start: mutate a copy so a failed global-state write cannot corrupt the in-memory list.
+		const history = [...((this.getGlobalState("taskHistory") as HistoryItem[] | undefined) || [])]
 		const existingItemIndex = history.findIndex((h) => h.id === item.id)
 
 		if (existingItemIndex !== -1) {
@@ -3471,6 +3603,7 @@ export class ClineProvider
 		} else {
 			history.push(item)
 		}
+		// kilocode_change end
 
 		await this.updateGlobalState("taskHistory", history)
 		this.kiloCodeTaskHistoryVersion++
@@ -3793,6 +3926,18 @@ export class ClineProvider
 		void vscode.window.showWarningMessage(message)
 	}
 
+	// kilocode_change start: a child session starts from the window's global defaults, not the parent's manual role binding.
+	private getGlobalRuntimeBase(): RuntimeProviderProfileSnapshot {
+		const providerSettings = this.contextProxy.getProviderSettings()
+		const apiProvider: ProviderName = providerSettings.apiProvider ?? "kilocode"
+		return {
+			currentMode: this.contextProxy.getValue("mode") ?? defaultModeSlug,
+			currentApiConfigName: this.contextProxy.getValue("currentApiConfigName") ?? "default",
+			apiConfiguration: { ...providerSettings, apiProvider },
+		}
+	}
+	// kilocode_change end
+
 	public async prepareRoleSessionForTask(
 		workspace: string | undefined,
 		mode: string,
@@ -3818,6 +3963,18 @@ export class ClineProvider
 			freeModel: async (settings) =>
 				(await getKilocodeDefaultModel(settings.kilocodeToken, settings.kilocodeOrganizationId))
 					.defaultFreeModel,
+			// defaultModel is never a free fallback; consult the standard kilo model catalog cache only. // kilocode_change
+			freeCatalog: async () => {
+				try {
+					const models = await getModels({ provider: "kilocode" })
+					return selectConfirmedFreeModel(models)
+				} catch (error) {
+					this.log(
+						`Free model catalog lookup failed: ${error instanceof Error ? error.message : String(error)}`,
+					)
+					return undefined
+				}
+			},
 			warn: (message) => this.log(message),
 		})
 	}
@@ -3837,11 +3994,12 @@ export class ClineProvider
 		const executionContext =
 			options.executionContext ??
 			parentTask?.getSessionRuntimeConfig?.().executionContext ??
-			this.getRoleExecutionContext()
+			this.getRoleExecutionContext?.() ?? // kilocode_change: tolerate prototype-rehydrated provider doubles
+			"dialogs"
 		const workspace = parentTask?.cwd ?? this.cwd
 		const preparedRoleSession =
 			options.preparedRoleSession === undefined && !parentTask
-				? await this.consumeAgentStartupSnapshot()
+				? await this.consumeAgentStartupSnapshot?.() // kilocode_change: tolerate provider doubles without the agent bootstrap
 				: options.preparedRoleSession
 		const files = preparedRoleSession === undefined ? await readRoleDefaultsFiles(workspace) : undefined
 		const configured = !!preparedRoleSession || (files !== undefined && hasRoleDefaults(files))
@@ -4669,13 +4827,18 @@ Here is the project's README to help you get started:\n\n${mcpDetails.readmeCont
 				`[delegateParentAndOpenChild] Parent mismatch: expected ${parentTaskId}, current ${parent.taskId}`,
 			)
 		}
-		// Resolve the child snapshot before disposing the parent. A child is a new session.
-		const executionContext = parent.getSessionRuntimeConfig().executionContext ?? this.getRoleExecutionContext()
+		// Resolve the child snapshot before disposing the parent. A child is a new session:
+		// it reads current defaults once for its own workspace and uses the global base, never
+		// the parent's manual role binding, so child isolation holds. // kilocode_change
+		const executionContext =
+			parent.getSessionRuntimeConfig?.().executionContext ??
+			this.getRoleExecutionContext?.() ?? // kilocode_change: tolerate provider doubles without role wiring
+			"dialogs"
 		const childSnapshot = await this.prepareRoleSessionForTask(
 			parent.cwd,
 			mode,
 			executionContext,
-			this.getRuntimeProviderProfile(),
+			this.getGlobalRuntimeBase(),
 		)
 		// 2) Flush pending tool results to API history BEFORE disposing the parent.
 		//    This is critical for native tool protocol: when tools are called before new_task,
@@ -4711,11 +4874,11 @@ Here is the project's README to help you get started:\n\n${mcpDetails.readmeCont
 			// Non-fatal: proceed with child creation even if parent cleanup had issues
 		}
 
-		// 3) Switch provider mode to child's requested mode BEFORE creating the child task
-		//    This ensures the child's system prompt and configuration are based on the correct mode.
-		//    The mode switch must happen before createTask() because the Task constructor
-		//    initializes its mode from provider.getState() during initializeTaskMode().
+		// kilocode_change start: with a prepared v2 snapshot the child carries its own role and
+		// binding, so the parent's session binding is never switched to initialize the child.
+		//    Without role defaults the legacy mode-profile mapping path still applies (R13).
 		if (!childSnapshot) await this.handleModeSwitch(mode as Mode)
+		// kilocode_change end
 
 		// 4) Create child as sole active (parent reference preserved for lineage)
 		// Pass initialStatus: "active" to ensure the child task's historyItem is created

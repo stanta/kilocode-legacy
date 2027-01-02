@@ -949,6 +949,23 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		return this.getSessionRuntimeConfig()
 	}
 
+	// kilocode_change start: roll back a failed role/profile transaction to the prior runtime snapshot.
+	public restoreSessionRuntimeConfig(snapshot: SessionRuntimeConfig): void {
+		this.sessionRuntimeConfig = this.cloneSessionRuntimeConfig(snapshot)
+		const mode = this.sessionRuntimeConfig.currentMode ?? defaultModeSlug
+		const binding = this.sessionRuntimeConfig.modeBindings?.[mode]
+		this._taskMode = mode
+		this._taskApiConfigName = binding?.apiConfigName
+		this._taskToolProtocol =
+			this.sessionRuntimeConfig.toolProtocol ?? binding?.toolProtocol ?? this._taskToolProtocol
+		const restored = { ...(binding?.apiConfiguration ?? this.apiConfiguration) }
+		if (JSON.stringify(restored) !== JSON.stringify(this.apiConfiguration)) {
+			this.apiConfiguration = restored
+			this.api = buildApiHandler(restored)
+		}
+	}
+	// kilocode_change end
+
 	private async captureSessionCondensingSettings(): Promise<
 		Pick<SessionRuntimeModeBinding, "condensingApiConfigId" | "customCondensingPrompt">
 	> {

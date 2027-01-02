@@ -4,10 +4,21 @@ import { describe, it, expect, vi } from "vitest"
 import { RooCodeEventName } from "@roo-code/types"
 import { ClineProvider } from "../core/webview/ClineProvider"
 
+// kilocode_change start: delegation now resolves role defaults before opening the child.
+vi.mock("../utils/kilo-config-file", () => ({
+	readRoleDefaultsFiles: vi.fn(async () => ({ global: { status: "missing" }, project: { status: "missing" } })),
+}))
+// kilocode_change end
+
 describe("ClineProvider.delegateParentAndOpenChild()", () => {
 	it("persists parent delegation metadata and emits TaskDelegated", async () => {
 		const providerEmit = vi.fn()
-		const parentTask = { taskId: "parent-1", emit: vi.fn() } as any
+		const parentTask = {
+			taskId: "parent-1",
+			cwd: "/workspace",
+			emit: vi.fn(),
+			getSessionRuntimeConfig: () => ({}),
+		} as any
 
 		const updateTaskHistory = vi.fn()
 		const removeClineFromStack = vi.fn().mockResolvedValue(undefined)
@@ -47,6 +58,16 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 			updateTaskHistory,
 			handleModeSwitch,
 			log: vi.fn(),
+			// kilocode_change start: minimal surface for the child snapshot resolution
+			contextProxy: { getProviderSettings: () => ({}), getValue: () => undefined },
+			getGlobalRuntimeBase: () => ({
+				currentMode: "code",
+				currentApiConfigName: "default",
+				apiConfiguration: { apiProvider: "kilocode" },
+			}),
+			// No role defaults in this scenario (missing files) -> undefined snapshot, legacy path.
+			prepareRoleSessionForTask: vi.fn(async () => undefined),
+			// kilocode_change end
 		} as unknown as ClineProvider
 
 		const params = {
@@ -62,11 +83,14 @@ describe("ClineProvider.delegateParentAndOpenChild()", () => {
 
 		// Invariant: parent closed before child creation
 		expect(removeClineFromStack).toHaveBeenCalledTimes(1)
-		// Child task is created with initialStatus: "active" to avoid race conditions
-		expect(createTask).toHaveBeenCalledWith("Do something", undefined, parentTask, {
-			initialTodos: [],
-			initialStatus: "active",
-		})
+		// Child task is created with initialStatus: "active" to avoid race conditions, plus its
+		// own initial mode/context; with no role defaults the legacy null snapshot path is used. // kilocode_change
+		expect(createTask).toHaveBeenCalledWith(
+			"Do something",
+			undefined,
+			parentTask,
+			expect.objectContaining({ initialTodos: [], initialStatus: "active", initialMode: "code" }),
+		)
 
 		// Metadata persistence - parent gets "delegated" status (child status is set at creation via initialStatus)
 		expect(updateTaskHistory).toHaveBeenCalledTimes(1)
